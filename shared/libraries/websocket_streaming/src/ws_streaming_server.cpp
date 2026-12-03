@@ -621,12 +621,9 @@ void WsStreamingServer::onClientConnected(
     if (_rootDevice.assigned() && !_rootDevice.isRemoved())
     {
         std::string endpointAddress;
-        bool secureChannel = false;
         try
         {
-            const auto& socket = connection->socket();
-            endpointAddress = socket.remote_endpoint().address().to_string();
-            secureChannel = _wss_channel_enabled && socket.local_endpoint().port() == _wss_port;
+            endpointAddress = connection->socket().remote_endpoint().address().to_string();
         }
         catch (const std::exception& /*e*/)
         {
@@ -636,7 +633,7 @@ void WsStreamingServer::onClientConnected(
             &clientNumber,
             ConnectedClientInfo(endpointAddress,
                 ProtocolType::Streaming,
-                secureChannel ? CONST_LTS_STREAMING_ID : CONST_LT_STREAMING_ID,
+                CONST_LT_STREAMING_ID,
                 "",
                 ""));
     }
