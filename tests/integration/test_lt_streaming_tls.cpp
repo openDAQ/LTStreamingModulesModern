@@ -382,6 +382,33 @@ TEST_F(LtStreamingTlsTest, BothChannelsInsecureClient)
     runStreamingExchange(server, device);
 }
 
+TEST_F(LtStreamingTlsTest, ConnectionInfoListsConnectedOption)
+{
+    auto server = createServerInstanceWithDevice();
+    server.addServer(SERVER_TYPE_ID, bothChannelsServerConfig(server, 7662, 7663));
+
+    const auto checkConnectionInfo = [](const DevicePtr& device, const std::string& optionId, Int port)
+    {
+        const auto connectionInfo = device.getInfo().getConfigurationConnectionInfo();
+        ASSERT_EQ(connectionInfo.getProtocolId(), CONST_LT_STREAMING_ID);
+        ASSERT_EQ(connectionInfo.getPort(), port);
+
+        const auto options = connectionInfo.getAvailableTransportOptions();
+        ASSERT_EQ(options.getCount(), 1u);
+        ASSERT_TRUE(options.hasKey(optionId));
+        ASSERT_EQ(TransportOptionPtr(options.get(optionId)).getPort(), port);
+    };
+
+    auto plainClient = createClientInstance();
+    const auto plainDevice = plainClient.addDevice("daq.lt://127.0.0.1:7662/");
+    checkConnectionInfo(plainDevice, CONST_LT_TRANSPORT_WS, 7662);
+
+    auto secureClient = createClientInstance();
+    const auto secureDevice =
+        secureClient.addDevice("daq.lt://127.0.0.1:7663/", tlsDeviceConfig(secureClient, 7663, /*mtls*/ false, CA_CERT));
+    checkConnectionInfo(secureDevice, CONST_LT_TRANSPORT_WSS, 7663);
+}
+
 // Called directly, the client module connects at the Port of its config: nothing listens at the port of the string
 TEST_F(LtStreamingTlsTest, ClientModuleConnectsAtConfigPort)
 {
