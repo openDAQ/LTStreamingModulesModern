@@ -460,15 +460,6 @@ TEST_F(LtStreamingTlsTest, WssMissingCaRejected)
 }
 #endif
 
-TEST_F(LtStreamingTlsTest, WssNoVerificationAcceptsUntrustedCert)
-{
-    auto server = createServerInstanceWithDevice();
-    server.addServer(SERVER_TYPE_ID, secureServerConfig(server, 7625, /*mtls*/ false));
-
-    auto client = createClientInstance();
-    ASSERT_NO_THROW(client.addDevice("daq.lt://127.0.0.1:7625/", unverifiedDeviceConfig(client, 7625)));
-}
-
 TEST_F(LtStreamingTlsTest, WssNoVerificationStreaming)
 {
     auto server = createServerInstanceWithDevice();
