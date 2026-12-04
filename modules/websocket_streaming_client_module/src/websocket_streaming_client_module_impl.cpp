@@ -26,6 +26,7 @@
 #include <opendaq/streaming_type_factory.h>
 #include <opendaq/device_type_factory.h>
 #include <opendaq/address_info_factory.h>
+#include <opendaq/connection_string_utils.h>
 
 #include <websocket_streaming/lt_transport_options.h>
 #include <websocket_streaming/ws_streaming.h>
@@ -42,6 +43,25 @@ static const std::regex RegexIpv4Hostname(R"(^(.+://)?([^:/\s]+)(?::(\d+))?(/.*)
 
 using namespace discovery;
 using namespace websocket_streaming;
+
+namespace
+{
+
+// The announced options this build of the client can connect over, in the order of the server
+DictPtr<IString, ITransportOption> SupportedTransportOptions(const DictPtr<IString, ITransportOption>& announced)
+{
+    const auto known = DefaultLtTransportOptions();
+    auto supported = Dict<IString, ITransportOption>();
+    for (const auto& [id, option] : announced)
+    {
+        if (known.hasKey(id))
+            supported.set(id, option);
+    }
+
+    return supported;
+}
+
+}
 
 WebsocketStreamingClientModule::WebsocketStreamingClientModule(ContextPtr context)
     : Module(
@@ -209,6 +229,21 @@ Bool WebsocketStreamingClientModule::onCompleteServerCapability(const ServerCapa
         return false;
     }
 
+    const DictPtr<IString, ITransportOption> announced = target.getAvailableTransportOptions();
+    if (announced.assigned() && announced.getCount() > 0)
+    {
+        const auto supported = SupportedTransportOptions(announced);
+        if (supported.getCount() == 0)
+        {
+            LOG_W("LT server capability lists no transport option this client supports, so it is left without addresses.")
+            return true;
+        }
+
+        if (supported.getCount() != announced.getCount())
+            target.setAvailableTransportOptions(supported);
+    }
+
+    // The port of the first option when the capability lists options, its own port otherwise
     auto port = target.getPort();
     if (port == -1)
     {
@@ -225,9 +260,12 @@ Bool WebsocketStreamingClientModule::onCompleteServerCapability(const ServerCapa
         if (auto it = std::find(targetAddress.begin(), targetAddress.end(), address); it != targetAddress.end())
             continue;
 
+        // The connection string of the capability names the port of its default option. The string of the
+        // connection is taken over only if it names that port too: the connection may use another option.
+        const StringPtr sourceConnectionString = addrInfo.getConnectionString();
         StringPtr connectionString;
-        if (source.getPrefix() == target.getPrefix())
-            connectionString = addrInfo.getConnectionString();
+        if (source.getPrefix() == target.getPrefix() && GetConnectionStringPort(sourceConnectionString) == std::optional<Int>(port))
+            connectionString = sourceConnectionString;
         else
             connectionString = createUrlConnectionString(address, port, path);
         const auto targetAddrInfo = AddressInfoBuilder()
