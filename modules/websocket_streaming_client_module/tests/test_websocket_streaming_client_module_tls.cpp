@@ -1,7 +1,21 @@
-// Tests for the daq.lts:// (TLS) streaming channel of the LT streaming client module.
+// Tests for the TLS streaming channel of the LT streaming client module.
 // This file is compiled only when DAQMODULES_LT_STREAMING_ENABLE_TLS is on
 
 #include "test_websocket_streaming_client_module.h"
+
+namespace
+{
+
+// Selects the TLS channel at port 1, where nothing listens: a connection that gets past its settings fails as unreachable
+PropertyObjectPtr tlsStreamingConfig(const ModulePtr& module)
+{
+    auto config = module.getAvailableStreamingTypes().get("OpenDAQLTStreaming").createDefaultConfig();
+    config.setPropertyValue(TransportOptionConfigProperty, CONST_LT_TRANSPORT_WSS);
+    config.setPropertyValue(PROPERTY_WS_STREAMING_PORT_CLIENT, 1);
+    return config;
+}
+
+}
 
 #ifdef LT_STREAMING_TLS_WITHOUT_SIGN
 
@@ -14,42 +28,43 @@ TEST_F(WebsocketStreamingClientModuleTest, DefaultSecureStreamingConfigWithoutSi
     ASSERT_EQ(config.getPropertyValue(PROPERTY_WSS_STREAMING_PORT_CLIENT), DEFAULT_WSS_STREAMING_PORT);
 }
 
-TEST_F(WebsocketStreamingClientModuleTest, SecureStreamingWithoutSignNeedsNoCertificates)
+TEST_F(WebsocketStreamingClientModuleTest, TlsOptionWithoutSignNeedsNoCertificates)
 {
     // Nothing stops the connection before it is made, so it fails only because nothing listens on the port
     auto module = CreateModule();
-    ASSERT_THROW(module.createStreaming("daq.lts://127.0.0.1:1/", nullptr), NotFoundException);
+    ASSERT_THROW(module.createStreaming("daq.lt://127.0.0.1:1/", tlsStreamingConfig(module)), NotFoundException);
 }
 
 #else
 
-TEST_F(WebsocketStreamingClientModuleTest, SecureStreamingDefaultConfigRejectsEmptyCertKey)
+TEST_F(WebsocketStreamingClientModuleTest, TlsOptionUsesCertificateSettings)
 {
+    // The default config asks for a client certificate, so a TLS option stops at the missing files
     auto module = CreateModule();
-    ASSERT_THROW_MSG(module.createStreaming("daq.lts://127.0.0.1:1/", nullptr),
+    ASSERT_THROW_MSG(module.createStreaming("daq.lt://127.0.0.1:1/", tlsStreamingConfig(module)),
                      InvalidParameterException,
                      "TLS certificate or key file path is not configured");
 }
 
-TEST_F(WebsocketStreamingClientModuleTest, SecureStreamingRejectsEmptyCaWithMtlsDisabled)
+TEST_F(WebsocketStreamingClientModuleTest, TlsOptionRejectsEmptyCaWithMtlsDisabled)
 {
     auto module = CreateModule();
-    auto config = module.getAvailableStreamingTypes().get("OpenDAQLTStreamingSecure").createDefaultConfig();
+    auto config = tlsStreamingConfig(module);
     config.setPropertyValue(PROPERTY_ENABLE_MTLS_CLIENT, False);
 
-    ASSERT_THROW_MSG(module.createStreaming("daq.lts://127.0.0.1:1/", config),
+    ASSERT_THROW_MSG(module.createStreaming("daq.lt://127.0.0.1:1/", config),
                      InvalidParameterException,
                      "TLS CA certificate file path is not configured");
 }
 
-TEST_F(WebsocketStreamingClientModuleTest, SecureStreamingRejectsEmptyCaWithMtlsEnabled)
+TEST_F(WebsocketStreamingClientModuleTest, TlsOptionRejectsEmptyCaWithMtlsEnabled)
 {
     auto module = CreateModule();
-    auto config = module.getAvailableStreamingTypes().get("OpenDAQLTStreamingSecure").createDefaultConfig();
+    auto config = tlsStreamingConfig(module);
     config.setPropertyValue(PROPERTY_WSS_CERT_FILE_PATH_CLIENT, "/tmp/cert.pem");
     config.setPropertyValue(PROPERTY_WSS_KEY_FILE_PATH_CLIENT, "/tmp/key.pem");
 
-    ASSERT_THROW_MSG(module.createStreaming("daq.lts://127.0.0.1:1/", config),
+    ASSERT_THROW_MSG(module.createStreaming("daq.lt://127.0.0.1:1/", config),
                      InvalidParameterException,
                      "TLS CA certificate file path is not configured");
 }
@@ -64,38 +79,33 @@ TEST_F(WebsocketStreamingClientModuleTest, SecureStreamingCompletesNullConfig)
                      "TLS certificate or key file path is not configured");
 }
 
-TEST_F(WebsocketStreamingClientModuleTest, SecureStreamingCompletesPartialConfig)
+TEST_F(WebsocketStreamingClientModuleTest, TlsOptionCompletesPartialConfig)
 {
-    // A configuration carrying only the port is completed with the missing TLS properties.
+    // A configuration carrying only the transport option is completed with the missing TLS properties.
     auto module = CreateModule();
     auto config = PropertyObject();
-    config.addProperty(IntProperty(PROPERTY_WSS_STREAMING_PORT_CLIENT, DEFAULT_WSS_STREAMING_PORT));
+    config.addProperty(StringProperty(TransportOptionConfigProperty, CONST_LT_TRANSPORT_WSS));
 
-    ASSERT_THROW_MSG(module.createStreaming("daq.lts://127.0.0.1:1/", config),
+    ASSERT_THROW_MSG(module.createStreaming("daq.lt://127.0.0.1:1/", config),
                      InvalidParameterException,
                      "TLS certificate or key file path is not configured");
 }
 
-TEST_F(WebsocketStreamingClientModuleTest, DefaultSecureStreamingConfig)
+TEST_F(WebsocketStreamingClientModuleTest, DefaultConfigCertificateSettings)
 {
     auto module = CreateModule();
-    auto config = module.getAvailableStreamingTypes().get("OpenDAQLTStreamingSecure").createDefaultConfig();
+    auto config = module.getAvailableStreamingTypes().get("OpenDAQLTStreaming").createDefaultConfig();
     ASSERT_TRUE(config.assigned());
 
-    ASSERT_EQ(config.getAllProperties().getCount(), 6u);
-
-    ASSERT_TRUE(config.hasProperty(PROPERTY_WSS_STREAMING_PORT_CLIENT));
     ASSERT_TRUE(config.hasProperty(PROPERTY_VERIFY_SERVER_CERT_CLIENT));
     ASSERT_TRUE(config.hasProperty(PROPERTY_ENABLE_MTLS_CLIENT));
     ASSERT_TRUE(config.hasProperty(PROPERTY_WSS_CERT_FILE_PATH_CLIENT));
     ASSERT_TRUE(config.hasProperty(PROPERTY_WSS_KEY_FILE_PATH_CLIENT));
     ASSERT_TRUE(config.hasProperty(PROPERTY_WSS_CA_CERT_FILE_PATH_CLIENT));
 
-    ASSERT_EQ(config.getProperty(PROPERTY_WSS_STREAMING_PORT_CLIENT).getValueType(), CoreType::ctInt);
     ASSERT_EQ(config.getProperty(PROPERTY_VERIFY_SERVER_CERT_CLIENT).getValueType(), CoreType::ctBool);
     ASSERT_EQ(config.getProperty(PROPERTY_ENABLE_MTLS_CLIENT).getValueType(), CoreType::ctBool);
 
-    ASSERT_EQ(config.getPropertyValue(PROPERTY_WSS_STREAMING_PORT_CLIENT), DEFAULT_WSS_STREAMING_PORT);
     ASSERT_EQ(config.getPropertyValue(PROPERTY_VERIFY_SERVER_CERT_CLIENT), DEFAULT_VERIFY_SERVER_CERT);
     ASSERT_EQ(config.getPropertyValue(PROPERTY_ENABLE_MTLS_CLIENT), DEFAULT_ENABLE_MTLS);
 
@@ -119,25 +129,13 @@ TEST_F(WebsocketStreamingClientModuleTest, DefaultSecureStreamingConfig)
     ASSERT_FALSE(config.getProperty(PROPERTY_WSS_KEY_FILE_PATH_CLIENT).getVisible());
 }
 
-TEST_F(WebsocketStreamingClientModuleTest, SecureStreamingWithoutVerificationNeedsNoCa)
+TEST_F(WebsocketStreamingClientModuleTest, TlsOptionWithoutVerificationNeedsNoCa)
 {
     auto module = CreateModule();
-    auto config = module.getAvailableStreamingTypes().get("OpenDAQLTStreamingSecure").createDefaultConfig();
+    auto config = tlsStreamingConfig(module);
     config.setPropertyValue(PROPERTY_VERIFY_SERVER_CERT_CLIENT, False);
 
-    ASSERT_THROW(module.createStreaming("daq.lts://127.0.0.1:1/", config), NotFoundException);
-}
-
-TEST_F(WebsocketStreamingClientModuleTest, TlsOptionUsesCertificateSettings)
-{
-    // The default config asks for a client certificate, so a TLS option stops at the missing files
-    auto module = CreateModule();
-    auto config = module.getAvailableStreamingTypes().get("OpenDAQLTStreaming").createDefaultConfig();
-    config.setPropertyValue(TransportOptionConfigProperty, CONST_LT_TRANSPORT_WSS);
-
-    ASSERT_THROW_MSG(module.createStreaming("daq.lt://127.0.0.1:1/", config),
-                     InvalidParameterException,
-                     "TLS certificate or key file path is not configured");
+    ASSERT_THROW(module.createStreaming("daq.lt://127.0.0.1:1/", config), NotFoundException);
 }
 
 #endif

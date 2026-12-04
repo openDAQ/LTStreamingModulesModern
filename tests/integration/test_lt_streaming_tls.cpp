@@ -42,7 +42,6 @@ constexpr const char* CLIENT_CERT = "secrets/client.crt";
 
 constexpr const char* SERVER_TYPE_ID = "OpenDAQLTStreaming";
 constexpr const char* DEVICE_TYPE_ID = "OpenDAQLTStreaming";
-constexpr const char* SECURE_DEVICE_TYPE_ID = "OpenDAQLTStreamingSecure";
 constexpr const char* SIGNAL_NAME = "ByteStep";
 
 class CapturingDiscoveryServer : public ImplementationOf<IDiscoveryServer>
@@ -182,25 +181,22 @@ protected:
         return Instance(".");
     }
 
-    PropertyObjectPtr unverifiedDeviceConfig(const InstancePtr& instance)
+    // Selects the TLS channel on the daq.lt:// device type. The port is set as well: an option set on the type config
+    // does not move the port, and the port the config carries is the one the connection uses.
+    PropertyObjectPtr tlsDeviceConfig(const InstancePtr& instance,
+                                      int port,
+                                      [[maybe_unused]] bool mtls,
+                                      [[maybe_unused]] const std::string& caFile)
     {
-        auto cfg = instance.getAvailableDeviceTypes().get(SECURE_DEVICE_TYPE_ID).createDefaultConfig();
-#ifndef LT_STREAMING_TLS_WITHOUT_SIGN
-        cfg.setPropertyValue(PROPERTY_VERIFY_SERVER_CERT_CLIENT, False);
-#endif
-        return cfg;
-    }
-
-    PropertyObjectPtr secureDeviceConfig(const InstancePtr& instance,
-                                         [[maybe_unused]] bool mtls,
-                                         [[maybe_unused]] const std::string& caFile)
-    {
-        auto cfg = instance.getAvailableDeviceTypes().get(SECURE_DEVICE_TYPE_ID).createDefaultConfig();
+        auto cfg = instance.getAvailableDeviceTypes().get(DEVICE_TYPE_ID).createDefaultConfig();
+        cfg.setPropertyValue(TransportOptionConfigProperty, CONST_LT_TRANSPORT_WSS);
+        cfg.setPropertyValue(PortConfigProperty, port);
 #ifndef LT_STREAMING_TLS_WITHOUT_SIGN
         cfg.setPropertyValue(PROPERTY_ENABLE_MTLS_CLIENT, mtls);
         cfg.setPropertyValue(PROPERTY_WSS_CA_CERT_FILE_PATH_CLIENT, String(caFile));
         if (mtls)
         {
+            cfg.setPropertyValue(TransportOptionConfigProperty, CONST_LT_TRANSPORT_WSS_MTLS);
             cfg.setPropertyValue(PROPERTY_WSS_CERT_FILE_PATH_CLIENT, CLIENT_CERT);
             cfg.setPropertyValue(PROPERTY_WSS_KEY_FILE_PATH_CLIENT, CLIENT_KEY);
         }
@@ -208,16 +204,13 @@ protected:
         return cfg;
     }
 
-    // Selects the TLS channel on the daq.lt:// device type. The port is set as well: an option set on the type config
-    // does not move the port, and the port the config carries is the one the connection uses.
-    PropertyObjectPtr wssDeviceConfig(const InstancePtr& instance, int port)
+    PropertyObjectPtr unverifiedDeviceConfig(const InstancePtr& instance, int port)
     {
         auto cfg = instance.getAvailableDeviceTypes().get(DEVICE_TYPE_ID).createDefaultConfig();
         cfg.setPropertyValue(TransportOptionConfigProperty, CONST_LT_TRANSPORT_WSS);
         cfg.setPropertyValue(PortConfigProperty, port);
 #ifndef LT_STREAMING_TLS_WITHOUT_SIGN
-        cfg.setPropertyValue(PROPERTY_ENABLE_MTLS_CLIENT, False);
-        cfg.setPropertyValue(PROPERTY_WSS_CA_CERT_FILE_PATH_CLIENT, CA_CERT);
+        cfg.setPropertyValue(PROPERTY_VERIFY_SERVER_CERT_CLIENT, False);
 #endif
         return cfg;
     }
@@ -343,7 +336,7 @@ TEST_F(LtStreamingTlsTest, WssServerAuthStreaming)
     server.addServer(SERVER_TYPE_ID, secureServerConfig(server, 7611, /*mtls*/ false));
 
     auto client = createClientInstance();
-    auto device = client.addDevice("daq.lts://127.0.0.1:7611/", secureDeviceConfig(client, /*mtls*/ false, CA_CERT));
+    auto device = client.addDevice("daq.lt://127.0.0.1:7611/", tlsDeviceConfig(client, 7611, /*mtls*/ false, CA_CERT));
     runStreamingExchange(server, device);
 }
 
@@ -354,7 +347,7 @@ TEST_F(LtStreamingTlsTest, WssMutualTlsStreaming)
     server.addServer(SERVER_TYPE_ID, secureServerConfig(server, 7612, /*mtls*/ true));
 
     auto client = createClientInstance();
-    auto device = client.addDevice("daq.lts://127.0.0.1:7612/", secureDeviceConfig(client, /*mtls*/ true, CA_CERT));
+    auto device = client.addDevice("daq.lt://127.0.0.1:7612/", tlsDeviceConfig(client, 7612, /*mtls*/ true, CA_CERT));
     runStreamingExchange(server, device);
 }
 #endif
@@ -366,7 +359,7 @@ TEST_F(LtStreamingTlsTest, BothChannelsSecureClient)
     server.addServer(SERVER_TYPE_ID, bothChannelsServerConfig(server, 7615, 7616));
 
     auto client = createClientInstance();
-    auto device = client.addDevice("daq.lts://127.0.0.1:7616/", secureDeviceConfig(client, /*mtls*/ false, CA_CERT));
+    auto device = client.addDevice("daq.lt://127.0.0.1:7616/", tlsDeviceConfig(client, 7616, /*mtls*/ false, CA_CERT));
     runStreamingExchange(server, device);
 }
 
@@ -381,16 +374,6 @@ TEST_F(LtStreamingTlsTest, BothChannelsInsecureClient)
     runStreamingExchange(server, device);
 }
 
-TEST_F(LtStreamingTlsTest, WssSelectedByTransportOptionStreams)
-{
-    auto server = createServerInstanceWithDevice();
-    server.addServer(SERVER_TYPE_ID, secureServerConfig(server, 7660, /*mtls*/ false));
-
-    auto client = createClientInstance();
-    auto device = client.addDevice("daq.lt://127.0.0.1:7660/", wssDeviceConfig(client, 7660));
-    runStreamingExchange(server, device);
-}
-
 #ifndef LT_STREAMING_TLS_WITHOUT_SIGN
 // A client that trusts the wrong CA must fail to connect to the secure server
 TEST_F(LtStreamingTlsTest, WssUntrustedCaRejected)
@@ -400,7 +383,7 @@ TEST_F(LtStreamingTlsTest, WssUntrustedCaRejected)
 
     auto client = createClientInstance();
 
-    ASSERT_THROW(client.addDevice("daq.lts://127.0.0.1:7613/", secureDeviceConfig(client, /*mtls*/ false, OTHER_CA_CERT)),
+    ASSERT_THROW(client.addDevice("daq.lt://127.0.0.1:7613/", tlsDeviceConfig(client, 7613, /*mtls*/ false, OTHER_CA_CERT)),
                  AuthenticationFailedException);
 }
 
@@ -411,7 +394,7 @@ TEST_F(LtStreamingTlsTest, WssMissingCaRejected)
     server.addServer(SERVER_TYPE_ID, secureServerConfig(server, 7614, /*mtls*/ false));
 
     auto client = createClientInstance();
-    ASSERT_THROW(client.addDevice("daq.lts://127.0.0.1:7614/", secureDeviceConfig(client, /*mtls*/ false, "")),
+    ASSERT_THROW(client.addDevice("daq.lt://127.0.0.1:7614/", tlsDeviceConfig(client, 7614, /*mtls*/ false, "")),
                  InvalidParameterException);
 }
 #endif
@@ -422,7 +405,7 @@ TEST_F(LtStreamingTlsTest, WssNoVerificationAcceptsUntrustedCert)
     server.addServer(SERVER_TYPE_ID, secureServerConfig(server, 7625, /*mtls*/ false));
 
     auto client = createClientInstance();
-    ASSERT_NO_THROW(client.addDevice("daq.lts://127.0.0.1:7625/", unverifiedDeviceConfig(client)));
+    ASSERT_NO_THROW(client.addDevice("daq.lt://127.0.0.1:7625/", unverifiedDeviceConfig(client, 7625)));
 }
 
 TEST_F(LtStreamingTlsTest, WssNoVerificationStreaming)
@@ -431,7 +414,7 @@ TEST_F(LtStreamingTlsTest, WssNoVerificationStreaming)
     server.addServer(SERVER_TYPE_ID, secureServerConfig(server, 7624, /*mtls*/ false));
 
     auto client = createClientInstance();
-    auto device = client.addDevice("daq.lts://127.0.0.1:7624/", unverifiedDeviceConfig(client));
+    auto device = client.addDevice("daq.lt://127.0.0.1:7624/", unverifiedDeviceConfig(client, 7624));
     runStreamingExchange(server, device);
 }
 
@@ -442,7 +425,7 @@ TEST_F(LtStreamingTlsTest, WssNoVerificationRejectedByMtlsServer)
     server.addServer(SERVER_TYPE_ID, secureServerConfig(server, 7626, /*mtls*/ true));
 
     auto client = createClientInstance();
-    ASSERT_THROW(client.addDevice("daq.lts://127.0.0.1:7626/", unverifiedDeviceConfig(client)),
+    ASSERT_THROW(client.addDevice("daq.lt://127.0.0.1:7626/", unverifiedDeviceConfig(client, 7626)),
                  AuthenticationFailedException);
 }
 #else
@@ -451,7 +434,7 @@ TEST_F(LtStreamingTlsTest, ClientWithoutCertificateRejectedByMtlsServer)
     const MutualTlsServer server(7627);
 
     auto client = createClientInstance();
-    ASSERT_THROW_MSG(client.addDevice("daq.lts://127.0.0.1:7627/", unverifiedDeviceConfig(client)),
+    ASSERT_THROW_MSG(client.addDevice("daq.lt://127.0.0.1:7627/", unverifiedDeviceConfig(client, 7627)),
                      AuthenticationFailedException,
                      "client certificate, which this build does not send");
 }
@@ -460,7 +443,7 @@ TEST_F(LtStreamingTlsTest, ClientWithoutCertificateRejectedByMtlsServer)
 TEST_F(LtStreamingTlsTest, WssUnreachableServerReportedAsNotFound)
 {
     auto client = createClientInstance();
-    ASSERT_THROW(client.addDevice("daq.lts://127.0.0.1:7623/", secureDeviceConfig(client, /*mtls*/ false, CA_CERT)),
+    ASSERT_THROW(client.addDevice("daq.lt://127.0.0.1:7623/", tlsDeviceConfig(client, 7623, /*mtls*/ false, CA_CERT)),
                  NotFoundException);
 }
 
@@ -490,19 +473,19 @@ TEST_F(LtStreamingTlsTest, ServerRejectsMismatchedKey)
 TEST_F(LtStreamingTlsTest, ClientRejectsMissingKeyFile)
 {
     auto client = createClientInstance();
-    auto config = secureDeviceConfig(client, /*mtls*/ true, CA_CERT);
+    auto config = tlsDeviceConfig(client, 7621, /*mtls*/ true, CA_CERT);
     config.setPropertyValue(PROPERTY_WSS_KEY_FILE_PATH_CLIENT, "secrets/does-not-exist.key");
 
-    ASSERT_THROW(client.addDevice("daq.lts://127.0.0.1:7621/", config), InvalidParameterException);
+    ASSERT_THROW(client.addDevice("daq.lt://127.0.0.1:7621/", config), InvalidParameterException);
 }
 
 TEST_F(LtStreamingTlsTest, ClientRejectsMismatchedKey)
 {
     auto client = createClientInstance();
-    auto config = secureDeviceConfig(client, /*mtls*/ true, CA_CERT);
+    auto config = tlsDeviceConfig(client, 7622, /*mtls*/ true, CA_CERT);
     config.setPropertyValue(PROPERTY_WSS_KEY_FILE_PATH_CLIENT, SERVER_KEY);
 
-    ASSERT_THROW(client.addDevice("daq.lts://127.0.0.1:7622/", config), InvalidParameterException);
+    ASSERT_THROW(client.addDevice("daq.lt://127.0.0.1:7622/", config), InvalidParameterException);
 }
 #endif
 
@@ -574,7 +557,7 @@ TEST_F(LtStreamingTlsTest, ConnectedClientsOnBothChannelsReportLtProtocol)
 
     auto secureClient = createClientInstance();
     auto secureDevice =
-        secureClient.addDevice("daq.lts://127.0.0.1:7653/", secureDeviceConfig(secureClient, /*mtls*/ false, CA_CERT));
+        secureClient.addDevice("daq.lt://127.0.0.1:7653/", tlsDeviceConfig(secureClient, 7653, /*mtls*/ false, CA_CERT));
 
     const auto clients = waitForConnectedClients(server, 2u);
     ASSERT_EQ(clients.getCount(), 2u);
