@@ -148,6 +148,7 @@ class WsStreamingServer : public Server
         // Stays false in a build without the TLS channel: nothing ever sets it, so every
         // `if (_wss_channel_enabled)` below is dead code the compiler drops.
         bool _wss_channel_enabled{false};
+        bool _mtls_enabled{false};
         bool _capability_added{false};
 
         boost::signals2::scoped_connection _onClientConnected;
