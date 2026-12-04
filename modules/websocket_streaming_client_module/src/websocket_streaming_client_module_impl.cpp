@@ -113,12 +113,12 @@ DevicePtr WebsocketStreamingClientModule::onCreateDevice(const StringPtr& connec
     // We don't create any streaming objects here since the
     // internal streaming object is always created within the device
 
-    ConnectionParameters params;
-    const StringPtr formedConnectionStr = formConnectionString(connectionString, config, &params);
-
     PropertyObjectPtr deviceConfig = config;
     if (!deviceConfig.assigned())
         deviceConfig = WsStreamingDevice::createDefaultConfig();
+
+    ConnectionParameters params;
+    const StringPtr formedConnectionStr = formConnectionString(connectionString, deviceConfig, &params);
 
     std::scoped_lock lock(sync);
 
@@ -251,8 +251,6 @@ StringPtr WebsocketStreamingClientModule::formConnectionString(const StringPtr& 
                                                                ConnectionParameters* outParams)
 {
     std::string urlString = formNewStyleConnectionString(connectionString).toStdString();
-    bool portFromConfig = false;
-    bool portFromConfigIsDefault = false;
     std::smatch match;
     ConnectionParameters localParams;
     if (outParams == nullptr)
@@ -269,21 +267,12 @@ StringPtr WebsocketStreamingClientModule::formConnectionString(const StringPtr& 
         outParams->prefix = match[1];
         outParams->host = match[2];
 
-        if (match[3].matched)
-            outParams->port = std::stoi(match[3]);
-
         if (match[4].matched)
             outParams->path = match[4];
 
-        if (outParams->port == 0 && config.assigned())
-        {
-            if ((portFromConfig = config.hasProperty(PROPERTY_WS_STREAMING_PORT_CLIENT)))
-            {
-                outParams->port = config.getPropertyValue(PROPERTY_WS_STREAMING_PORT_CLIENT);
-                portFromConfigIsDefault = outParams->port == DEFAULT_WS_STREAMING_PORT;
-            }
-        }
-
+        // The port of the string is not the one to connect at: the openDAQ core puts that into the config's Port
+        if (config.assigned() && config.hasProperty(PROPERTY_WS_STREAMING_PORT_CLIENT))
+            outParams->port = config.getPropertyValue(PROPERTY_WS_STREAMING_PORT_CLIENT);
     }
     else
     {
@@ -292,9 +281,8 @@ StringPtr WebsocketStreamingClientModule::formConnectionString(const StringPtr& 
     if (outParams->port == 0)
         outParams->port = DEFAULT_WS_STREAMING_PORT;
 
-    std::string output = outParams->prefix + outParams->host;
-    if (match[3].matched || (portFromConfig && !portFromConfigIsDefault))
-        output += ":" + std::to_string(outParams->port);
+    // Always written, as ws-streaming would otherwise take its default port for the scheme
+    std::string output = outParams->prefix + outParams->host + ":" + std::to_string(outParams->port);
     if (match[4].matched)
         output += outParams->path;
     return output;

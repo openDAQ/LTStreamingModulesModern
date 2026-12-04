@@ -148,14 +148,17 @@ TEST_F(WebsocketStreamingClientModuleTest, CreateFunctionBlockIdEmpty)
     ASSERT_THROW(module.createFunctionBlock("", nullptr, "fb"), NotFoundException);
 }
 
-TEST_F(WebsocketStreamingClientModuleTest, FormConnectionStringKeepsPortAndPath)
+TEST_F(WebsocketStreamingClientModuleTest, FormConnectionStringTakesPortFromConfigNotString)
 {
-    ConnectionParameters params;
-    const auto result = formConnectionString("daq.lt://host:1234/foo", nullptr, &params);
+    auto config = PropertyObject();
+    config.addProperty(IntProperty(PROPERTY_WS_STREAMING_PORT_CLIENT, 7500));
 
-    ASSERT_EQ(result, "daq.lt://host:1234/foo");
+    ConnectionParameters params;
+    const auto result = formConnectionString("daq.lt://host:1234/foo", config, &params);
+
+    ASSERT_EQ(result, "daq.lt://host:7500/foo");
     ASSERT_EQ(params.host, "host");
-    ASSERT_EQ(params.port, 1234);
+    ASSERT_EQ(params.port, 7500);
     ASSERT_EQ(params.path, "/foo");
 }
 
@@ -167,48 +170,28 @@ TEST_F(WebsocketStreamingClientModuleTest, FormConnectionStringDefaultsPath)
     ASSERT_EQ(params.path, "");
 }
 
-TEST_F(WebsocketStreamingClientModuleTest, FormConnectionStringNoPortNoConfig0)
+TEST_F(WebsocketStreamingClientModuleTest, FormConnectionStringWritesDefaultPortWithoutConfig)
 {
-    const auto result = formConnectionString("daq.lt://host", nullptr);
-    const auto expected = std::string("daq.lt://host");
-    ASSERT_EQ(result, expected);
-}
-
-TEST_F(WebsocketStreamingClientModuleTest, FormConnectionStringTakesPortFromConfig)
-{
-    auto config = PropertyObject();
-    config.addProperty(IntProperty(PROPERTY_WS_STREAMING_PORT_CLIENT, 7414));
-
-    ConnectionParameters params;
-    formConnectionString("daq.lt://host", config, &params);
-    ASSERT_EQ(params.port, 7414);
+    ASSERT_EQ(formConnectionString("daq.lt://host", nullptr), "daq.lt://host:7414");
+    ASSERT_EQ(formConnectionString("daq.lt://host:1234", nullptr), "daq.lt://host:7414");
 }
 
 TEST_F(WebsocketStreamingClientModuleTest, FormConnectionStringNormalizesOldStylePrefixes)
 {
-    ASSERT_EQ(formConnectionString("daq.ws://host:1234/", nullptr), "daq.lt://host:1234/");
+    ASSERT_EQ(formConnectionString("daq.ws://host/", nullptr), "daq.lt://host:7414/");
 }
 
 TEST_F(WebsocketStreamingClientModuleTest, FormConnectionStringParsesIpv6)
 {
-    ConnectionParameters params;
-    const auto result = formConnectionString("daq.lt://[::1]:1234/", nullptr, &params);
-
-    ASSERT_EQ(result, "daq.lt://[::1]:1234/");
-    ASSERT_EQ(params.host, "[::1]");
-    ASSERT_EQ(params.port, 1234);
-}
-
-TEST_F(WebsocketStreamingClientModuleTest, FormConnectionStringIpv6TakesPortFromConfig)
-{
     auto config = PropertyObject();
-    config.addProperty(IntProperty(PROPERTY_WS_STREAMING_PORT_CLIENT, 7414));
+    config.addProperty(IntProperty(PROPERTY_WS_STREAMING_PORT_CLIENT, 7500));
 
     ConnectionParameters params;
-    formConnectionString("daq.lt://[::1]/", config, &params);
+    const auto result = formConnectionString("daq.lt://[::1]:1234/", config, &params);
 
+    ASSERT_EQ(result, "daq.lt://[::1]:7500/");
     ASSERT_EQ(params.host, "[::1]");
-    ASSERT_EQ(params.port, 7414);
+    ASSERT_EQ(params.port, 7500);
 }
 
 TEST_F(WebsocketStreamingClientModuleTest, FormConnectionStringParsesIpv6WithZoneId)
@@ -225,7 +208,6 @@ TEST_F(WebsocketStreamingClientModuleTest, FormConnectionStringParsesPrefixless)
 
     ASSERT_EQ(params.prefix, "");
     ASSERT_EQ(params.host, "host");
-    ASSERT_EQ(params.port, 1234);
 }
 
 TEST_F(WebsocketStreamingClientModuleTest, FormConnectionStringThrowsOnUnparsable)
