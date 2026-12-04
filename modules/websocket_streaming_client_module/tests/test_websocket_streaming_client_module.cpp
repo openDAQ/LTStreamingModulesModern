@@ -373,6 +373,70 @@ TEST_F(WebsocketStreamingClientModuleTest, CompleteServerCapabilityBuildsString)
     ASSERT_EQ(target.getAddresses()[0], "192.168.1.10");
 }
 
+TEST_F(WebsocketStreamingClientModuleTest, CompleteServerCapabilityDropsUnknownOptions)
+{
+    auto module = CreateModule();
+
+    // An option of a newer server comes first; the port is then the one of the first option the client knows
+    auto options = Dict<IString, ITransportOption>();
+    options.set("future", TransportOptionBuilder("future").setPort(7500).build());
+    options.set(CONST_LT_TRANSPORT_WS, TransportOptionBuilder(CONST_LT_TRANSPORT_WS).setPort(7501).build());
+
+    auto target = ServerCapability(CONST_LT_STREAMING_ID, CONST_LT_STREAMING_ID, ProtocolType::Streaming);
+    target.setPrefix(CONST_LT_STREAMING_PREFIX);
+    target.setAvailableTransportOptions(options);
+
+    ASSERT_TRUE(completeServerCapability(module, makeSourceCapability("192.168.1.10", "daq.opcua"), target));
+
+    const auto completed = target.getAvailableTransportOptions();
+    ASSERT_EQ(completed.getCount(), 1u);
+    ASSERT_TRUE(completed.hasKey(CONST_LT_TRANSPORT_WS));
+    ASSERT_EQ(target.getPort(), 7501);
+    ASSERT_EQ(target.getConnectionString(), "daq.lt://192.168.1.10:7501");
+}
+
+TEST_F(WebsocketStreamingClientModuleTest, CompleteServerCapabilityWithoutSupportedOptionHasNoAddresses)
+{
+    auto module = CreateModule();
+
+    auto options = Dict<IString, ITransportOption>();
+    options.set("future", TransportOptionBuilder("future").setPort(7500).build());
+
+    auto target = ServerCapability(CONST_LT_STREAMING_ID, CONST_LT_STREAMING_ID, ProtocolType::Streaming);
+    target.setPrefix(CONST_LT_STREAMING_PREFIX);
+    target.setAvailableTransportOptions(options);
+
+    ASSERT_TRUE(completeServerCapability(module, makeSourceCapability(), target));
+    ASSERT_EQ(target.getAddresses().getCount(), 0u);
+}
+
+TEST_F(WebsocketStreamingClientModuleTest, CompleteServerCapabilityReusesStringOnlyAtSamePort)
+{
+    auto module = CreateModule();
+
+    // The source is the connection info of a device connected over LT at 7414; a string built anew carries the path
+    const auto source = makeSourceCapability("192.168.1.10", CONST_LT_STREAMING_PREFIX, 7414);
+    const auto ltTarget = [](const std::string& optionId, Int port)
+    {
+        auto options = Dict<IString, ITransportOption>();
+        options.set(optionId, TransportOptionBuilder(optionId).setPort(port).build());
+
+        auto target = ServerCapability(CONST_LT_STREAMING_ID, CONST_LT_STREAMING_ID, ProtocolType::Streaming);
+        target.setPrefix(CONST_LT_STREAMING_PREFIX);
+        target.setAvailableTransportOptions(options);
+        target.addProperty(StringProperty("Path", "/lt"));
+        return target;
+    };
+
+    auto samePort = ltTarget(CONST_LT_TRANSPORT_WS, 7414);
+    ASSERT_TRUE(completeServerCapability(module, source, samePort));
+    ASSERT_EQ(samePort.getConnectionString(), "daq.lt://192.168.1.10:7414");
+
+    auto otherPort = ltTarget(CONST_LT_TRANSPORT_WS, 7415);
+    ASSERT_TRUE(completeServerCapability(module, source, otherPort));
+    ASSERT_EQ(otherPort.getConnectionString(), "daq.lt://192.168.1.10:7415/lt");
+}
+
 TEST_F(WebsocketStreamingClientModuleTest, PopulateDiscoveredDeviceUnknownServiceThrows)
 {
     ASSERT_THROW(populateDiscoveredDevice(makeDiscoveredDevice("_streaming-xx._tcp.local.")), InvalidParameterException);
