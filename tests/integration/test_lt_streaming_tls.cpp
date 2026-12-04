@@ -95,11 +95,17 @@ struct MutualTlsServer
 class LtStreamingTlsTest : public testing::Test
 {
 protected:
+    // The first addDevice of an instance otherwise scans for devices over mDNS, which takes about half a second
+    static DictPtr<IString, IBaseObject> contextOptions()
+    {
+        return Dict<IString, IBaseObject>({{"ModuleManager", Dict<IString, IBaseObject>({{"ScanOnAdd", Boolean(False)}})}});
+    }
+
     InstancePtr createServerInstanceWithDevice()
     {
         const auto logger = Logger();
         const auto moduleManager = ModuleManager(".");
-        const auto context = Context(Scheduler(logger), logger, TypeManager(), moduleManager, AuthenticationProvider());
+        const auto context = Context(Scheduler(logger), logger, TypeManager(), moduleManager, AuthenticationProvider(), contextOptions());
 
         moduleManager.addModule(MockDeviceModule_Create(context));
 
@@ -178,7 +184,9 @@ protected:
 
     InstancePtr createClientInstance()
     {
-        return Instance(".");
+        const auto logger = Logger();
+        const auto context = Context(Scheduler(logger), logger, TypeManager(), ModuleManager("."), AuthenticationProvider(), contextOptions());
+        return InstanceCustom(context, "client");
     }
 
     // Selects the TLS channel on the daq.lt:// device type. The port is set as well: an option set on the type config
