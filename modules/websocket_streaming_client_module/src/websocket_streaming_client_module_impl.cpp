@@ -27,6 +27,7 @@
 #include <opendaq/device_type_factory.h>
 #include <opendaq/address_info_factory.h>
 
+#include <websocket_streaming/lt_transport_options.h>
 #include <websocket_streaming/ws_streaming.h>
 #include <websocket_streaming/ws_streaming_device.h>
 
@@ -136,9 +137,14 @@ DevicePtr WebsocketStreamingClientModule::onCreateDevice(const StringPtr& connec
     connectionInfo.setProtocolType(ProtocolType::Streaming);
     connectionInfo.setConnectionType("TCP/IP");
     connectionInfo.addAddress(params.host);
-    connectionInfo.setPort(params.port);
     connectionInfo.setPrefix(wsStreamingType.getConnectionStringPrefix());
     connectionInfo.setConnectionString(formedConnectionStr);
+
+    // Only the option the connection uses, at the port it is connected to; the device has filled in a missing one
+    const StringPtr optionId = deviceConfig.getPropertyValue(TransportOptionConfigProperty);
+    auto connectedOptions = Dict<IString, ITransportOption>();
+    connectedOptions.set(optionId, LtTransportOption(optionId, params.port));
+    connectionInfo.setAvailableTransportOptions(connectedOptions);
 
     return device;
 }
