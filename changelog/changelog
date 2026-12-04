@@ -1,5 +1,7 @@
 ## Features
 
+- [#40](https://github.com/openDAQ/LTStreamingModulesModern/pull/40) Select the TLS channel through the `wss` transport option of the one LT protocol (openDAQ #1391), as the native modules do; the separate `OpenDAQLTStreamingSecure` protocol, `daq.lts://` and the `_streaming-lts` mDNS service are removed, and for now the client does not verify the server and there is no mutual TLS (`LT_STREAMING_TLS_WITHOUT_SIGN`).
+
 ## Bug fixes
 
 - [#36](https://github.com/openDAQ/LTStreamingModulesModern/pull/36) Release the metadata-fetch subscription when a signal is published, and link a value signal to a domain signal published after it, replacing the fetch retry, the publication deferral and the subscription hand-over of #16 and #19; fixes data that stopped after readers were recreated on the digiBOX, the T100 and the FusionLN.
