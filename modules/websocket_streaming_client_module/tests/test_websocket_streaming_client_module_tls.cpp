@@ -128,6 +128,18 @@ TEST_F(WebsocketStreamingClientModuleTest, SecureStreamingWithoutVerificationNee
     ASSERT_THROW(module.createStreaming("daq.lts://127.0.0.1:1/", config), NotFoundException);
 }
 
+TEST_F(WebsocketStreamingClientModuleTest, TlsOptionUsesCertificateSettings)
+{
+    // The default config asks for a client certificate, so a TLS option stops at the missing files
+    auto module = CreateModule();
+    auto config = module.getAvailableStreamingTypes().get("OpenDAQLTStreaming").createDefaultConfig();
+    config.setPropertyValue(TransportOptionConfigProperty, CONST_LT_TRANSPORT_WSS);
+
+    ASSERT_THROW_MSG(module.createStreaming("daq.lt://127.0.0.1:1/", config),
+                     InvalidParameterException,
+                     "TLS certificate or key file path is not configured");
+}
+
 #endif
 
 TEST_F(WebsocketStreamingClientModuleTest, PopulateDiscoveredDeviceLtsService)
