@@ -539,12 +539,16 @@ TEST_F(WsStreamingServerModuleTest, AddCapabilityWsOnly)
 
     const auto info = instance.getRootDevice().getInfo();
     ASSERT_TRUE(info.hasServerCapability(CONST_LT_STREAMING_ID));
-    ASSERT_FALSE(info.hasServerCapability(CONST_LTS_STREAMING_ID));
 
     const auto cap = info.getServerCapability(CONST_LT_STREAMING_ID);
     ASSERT_EQ(cap.getPrefix(), CONST_LT_STREAMING_PREFIX);
     ASSERT_EQ(cap.getPort(), 7650);
     ASSERT_EQ(cap.getConnectionType(), "TCP/IP");
+
+    const auto options = cap.getAvailableTransportOptions();
+    ASSERT_EQ(options.getCount(), 1u);
+    ASSERT_TRUE(options.hasKey(CONST_LT_TRANSPORT_WS));
+    ASSERT_EQ(TransportOptionPtr(options.get(CONST_LT_TRANSPORT_WS)).getPort(), 7650);
 
     server.stop();
 }
@@ -560,7 +564,6 @@ TEST_F(WsStreamingServerModuleTest, RemoveCapabilityOnStop)
 
     server.stop();
     ASSERT_FALSE(info.hasServerCapability(CONST_LT_STREAMING_ID));
-    ASSERT_FALSE(info.hasServerCapability(CONST_LTS_STREAMING_ID));
 
     // openDAQ may call stop() more than once and the destructor stops the server again
     ASSERT_NO_THROW(server.stop());

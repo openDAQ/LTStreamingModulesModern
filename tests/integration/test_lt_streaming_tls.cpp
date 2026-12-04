@@ -440,12 +440,27 @@ TEST_F(LtStreamingTlsTest, AddCapabilityWssOnly)
     instance.addServer(SERVER_TYPE_ID, secureServerConfig(instance, 7632, /*mtls*/ false));
 
     const auto info = instance.getRootDevice().getInfo();
-    ASSERT_TRUE(info.hasServerCapability(CONST_LTS_STREAMING_ID));
-    ASSERT_FALSE(info.hasServerCapability(CONST_LT_STREAMING_ID));
+    ASSERT_TRUE(info.hasServerCapability(CONST_LT_STREAMING_ID));
 
-    const auto cap = info.getServerCapability(CONST_LTS_STREAMING_ID);
-    ASSERT_EQ(cap.getPrefix(), CONST_LTS_STREAMING_PREFIX);
+    const auto cap = info.getServerCapability(CONST_LT_STREAMING_ID);
+    ASSERT_EQ(cap.getPrefix(), CONST_LT_STREAMING_PREFIX);
     ASSERT_EQ(cap.getPort(), 7632);
+
+    const auto options = cap.getAvailableTransportOptions();
+    ASSERT_EQ(options.getCount(), 1u);
+    ASSERT_TRUE(options.hasKey(CONST_LT_TRANSPORT_WSS));
+    ASSERT_EQ(TransportOptionPtr(options.get(CONST_LT_TRANSPORT_WSS)).getPort(), 7632);
+}
+
+TEST_F(LtStreamingTlsTest, AddCapabilityMutualTlsServesWssMtls)
+{
+    auto instance = createServerInstanceWithDevice();
+    instance.addServer(SERVER_TYPE_ID, secureServerConfig(instance, 7638, /*mtls*/ true));
+
+    const auto options = instance.getRootDevice().getInfo().getServerCapability(CONST_LT_STREAMING_ID).getAvailableTransportOptions();
+    ASSERT_EQ(options.getCount(), 1u);
+    ASSERT_TRUE(options.hasKey(CONST_LT_TRANSPORT_WSS_MTLS));
+    ASSERT_EQ(TransportOptionPtr(options.get(CONST_LT_TRANSPORT_WSS_MTLS)).getPort(), 7638);
 }
 
 TEST_F(LtStreamingTlsTest, AddCapabilityBothChannels)
@@ -453,15 +468,16 @@ TEST_F(LtStreamingTlsTest, AddCapabilityBothChannels)
     auto instance = createServerInstanceWithDevice();
     instance.addServer(SERVER_TYPE_ID, bothChannelsServerConfig(instance, 7633, 7634));
 
-    const auto info = instance.getRootDevice().getInfo();
-    ASSERT_TRUE(info.hasServerCapability(CONST_LT_STREAMING_ID));
-    ASSERT_TRUE(info.hasServerCapability(CONST_LTS_STREAMING_ID));
+    const auto cap = instance.getRootDevice().getInfo().getServerCapability(CONST_LT_STREAMING_ID);
+    ASSERT_EQ(cap.getPort(), 7633);
 
-    const auto plain = info.getServerCapability(CONST_LT_STREAMING_ID);
-    const auto secure = info.getServerCapability(CONST_LTS_STREAMING_ID);
-
-    ASSERT_EQ(plain.getPort(), 7633);
-    ASSERT_EQ(secure.getPort(), 7634);
+    const auto options = cap.getAvailableTransportOptions();
+    const auto ids = options.getKeyList();
+    ASSERT_EQ(ids.getCount(), 2u);
+    ASSERT_EQ(ids[0], CONST_LT_TRANSPORT_WS);
+    ASSERT_EQ(ids[1], CONST_LT_TRANSPORT_WSS);
+    ASSERT_EQ(TransportOptionPtr(options.get(CONST_LT_TRANSPORT_WS)).getPort(), 7633);
+    ASSERT_EQ(TransportOptionPtr(options.get(CONST_LT_TRANSPORT_WSS)).getPort(), 7634);
 }
 
 TEST_F(LtStreamingTlsTest, ConnectedClientsOnBothChannelsReportLtProtocol)

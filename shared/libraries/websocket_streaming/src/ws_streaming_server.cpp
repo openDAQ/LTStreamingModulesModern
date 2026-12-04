@@ -238,7 +238,8 @@ WsStreamingServer::WsStreamingServer(
     if (_wss_channel_enabled)
     {
         std::string ca_cert;
-        if (this->config.getPropertyValue(PROPERTY_ENABLE_MTLS_SERVER).asPtr<IBoolean>().getValue(False) == True)
+        _mtls_enabled = (this->config.getPropertyValue(PROPERTY_ENABLE_MTLS_SERVER).asPtr<IBoolean>().getValue(False) == True);
+        if (_mtls_enabled)
         {
             ca_cert = this->config.getPropertyValue(PROPERTY_WSS_CA_CERT_FILE_PATH_SERVER).asPtr<IString>().toStdString();
             if (ca_cert.empty())
@@ -377,44 +378,29 @@ void WsStreamingServer::addCapability()
 {
     auto info = _rootDevice.getInfo();
 
-    {
-        // If the device already has a ws-streaming or wss-streaming capability, throw an exception.
-        // It is not allowed adding the second instance of ws(s)-streaming server to the same device.
-        // If the device already has a ws-streaming and does not have wss-streaming capability (or vice versa),
-        // when first remove the existing server, then add the new one with both channels enabled.
-        if (info.hasServerCapability(CONST_LT_STREAMING_ID))
-            DAQ_THROW_EXCEPTION(InvalidStateException,
-                                fmt::format("Device \"{}\" already has an {} server capability.", info.getName(), CONST_LT_STREAMING_ID));
+    // A second LT server on the same device is not allowed: stop the existing one first
+    if (info.hasServerCapability(CONST_LT_STREAMING_ID))
+        DAQ_THROW_EXCEPTION(InvalidStateException,
+                            fmt::format("Device \"{}\" already has an {} server capability.", info.getName(), CONST_LT_STREAMING_ID));
 
-        if (info.hasServerCapability(CONST_LTS_STREAMING_ID))
-            DAQ_THROW_EXCEPTION(InvalidStateException,
-                                fmt::format("Device \"{}\" already has an {} server capability.", info.getName(), CONST_LTS_STREAMING_ID));
-
-    }
-
+    // One option per listener, plaintext first: its port is the port of the capability, read by older clients
+    auto transportOptions = Dict<IString, ITransportOption>();
     if (_ws_channel_enabled)
-    {
-        auto cap = ServerCapability(CONST_LT_STREAMING_ID, CONST_LT_STREAMING_ID, ProtocolType::Streaming);
-        cap.setPrefix(CONST_LT_STREAMING_PREFIX);
-        cap.setPort(_ws_port);
-        cap.setConnectionType("TCP/IP");
-        info.asPtr<IDeviceInfoInternal>(true).addServerCapability(cap);
-    }
-
-#if DAQMODULES_LT_STREAMING_ENABLE_TLS
-
+        transportOptions.set(CONST_LT_TRANSPORT_WS, LtTransportOption(CONST_LT_TRANSPORT_WS, _ws_port));
     if (_wss_channel_enabled)
     {
-        auto cap = ServerCapability(CONST_LTS_STREAMING_ID, CONST_LTS_STREAMING_ID, ProtocolType::Streaming);
-        cap.setPrefix(CONST_LTS_STREAMING_PREFIX);
-        cap.setPort(_wss_port);
-        cap.setConnectionType("TCP/IP");
-        info.asPtr<IDeviceInfoInternal>(true).addServerCapability(cap);
+        // The TLS listener either asks every client for a certificate or none, so it serves one of the two options
+        const auto tlsOptionId = _mtls_enabled ? CONST_LT_TRANSPORT_WSS_MTLS : CONST_LT_TRANSPORT_WSS;
+        transportOptions.set(tlsOptionId, LtTransportOption(tlsOptionId, _wss_port));
     }
 
-#endif
+    auto cap = ServerCapability(CONST_LT_STREAMING_ID, CONST_LT_STREAMING_ID, ProtocolType::Streaming);
+    cap.setPrefix(CONST_LT_STREAMING_PREFIX);
+    cap.setConnectionType("TCP/IP");
+    cap.setAvailableTransportOptions(transportOptions);
+    info.asPtr<IDeviceInfoInternal>(true).addServerCapability(cap);
 
-    _capability_added = _ws_channel_enabled || _wss_channel_enabled;
+    _capability_added = true;
 }
 
 void WsStreamingServer::removeCapability()
@@ -433,8 +419,6 @@ void WsStreamingServer::removeCapability()
 
     if (info.hasServerCapability(CONST_LT_STREAMING_ID))
         info.asPtr<IDeviceInfoInternal>(true).removeServerCapability(CONST_LT_STREAMING_ID);
-    if (info.hasServerCapability(CONST_LTS_STREAMING_ID))
-        info.asPtr<IDeviceInfoInternal>(true).removeServerCapability(CONST_LTS_STREAMING_ID);
 }
 
 // The tree is read on the scan thread, which holds none of its locks, and the signals are registered on the I/O thread
