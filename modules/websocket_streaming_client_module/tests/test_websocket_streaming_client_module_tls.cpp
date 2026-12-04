@@ -63,11 +63,11 @@ TEST_F(WebsocketStreamingClientModuleTest, TlsOptionRejectsEmptyCaWithMtlsEnable
 TEST_F(WebsocketStreamingClientModuleTest, TlsOptionCompletesPartialConfig)
 {
     // A configuration carrying only the transport option is completed with the missing TLS properties.
-    auto module = CreateModule();
+    // Created directly: the module would get a configuration the core has already completed.
     auto config = PropertyObject();
     config.addProperty(StringProperty(TransportOptionConfigProperty, CONST_LT_TRANSPORT_WSS));
 
-    ASSERT_THROW_MSG(module.createStreaming("daq.lt://127.0.0.1:1/", config),
+    ASSERT_THROW_MSG((createWithImplementation<IStreaming, WsStreaming>(String("daq.lt://127.0.0.1:1/"), NullContext(), config)),
                      InvalidParameterException,
                      "TLS certificate or key file path is not configured");
 }
