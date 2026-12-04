@@ -49,14 +49,17 @@ inline TransportOptionPtr LtTransportOption(const StringPtr& id, Int port)
 }
 
 /// @brief Creates the transport options this build supports, at their default ports, plaintext first.
-/// "wss" and "wss-mtls" need a build with DAQMODULES_LT_STREAMING_ENABLE_TLS.
+/// - "wss" needs a build with DAQMODULES_LT_STREAMING_ENABLE_TLS.
+/// - "wss-mtls" also needs the certificate settings, which LT_STREAMING_TLS_WITHOUT_SIGN leaves out.
 inline DictPtr<IString, ITransportOption> DefaultLtTransportOptions()
 {
     auto options = Dict<IString, ITransportOption>();
     options.set(CONST_LT_TRANSPORT_WS, LtTransportOption(CONST_LT_TRANSPORT_WS, DEFAULT_WS_STREAMING_PORT));
 #if DAQMODULES_LT_STREAMING_ENABLE_TLS
     options.set(CONST_LT_TRANSPORT_WSS, LtTransportOption(CONST_LT_TRANSPORT_WSS, DEFAULT_WSS_STREAMING_PORT));
+#ifndef LT_STREAMING_TLS_WITHOUT_SIGN
     options.set(CONST_LT_TRANSPORT_WSS_MTLS, LtTransportOption(CONST_LT_TRANSPORT_WSS_MTLS, DEFAULT_WSS_STREAMING_PORT));
+#endif
 #endif
     return options;
 }
