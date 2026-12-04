@@ -54,21 +54,6 @@ DeviceTypePtr WsStreamingDevice::createNewType()
         .build();
 }
 
-#if DAQMODULES_LT_STREAMING_ENABLE_TLS
-
-DeviceTypePtr WsStreamingDevice::createNewSecureType()
-{
-    return DeviceTypeBuilder()
-    .setId("OpenDAQLTStreamingSecure")
-        .setName("Secure streaming LT enabled pseudo-device")
-        .setDescription("Exposes signals from devices streamed using the WebSocket Streaming Protocol and TLS encryption")
-        .setDefaultConfig(createDefaultSecureConfig())
-        .setConnectionStringPrefix("daq.lts")
-        .build();
-}
-
-#endif
-
 WsStreamingDevice::WsStreamingDevice(
         const ContextPtr& context,
         const ComponentPtr& parent,
@@ -99,15 +84,6 @@ PropertyObjectPtr WsStreamingDevice::createDefaultConfig()
 {
     return WsStreaming::createDefaultConfig();
 }
-
-#if DAQMODULES_LT_STREAMING_ENABLE_TLS
-
-PropertyObjectPtr WsStreamingDevice::createDefaultSecureConfig()
-{
-    return WsStreaming::createDefaultSecureConfig();
-}
-
-#endif
 
 void WsStreamingDevice::removed()
 {

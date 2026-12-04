@@ -54,11 +54,7 @@ WebsocketStreamingClientModule::WebsocketStreamingClientModule(ContextPtr contex
     , deviceIndex(0)
     , discoveryClient({CONST_SERVICE_CAPABILITY})
 {
-#if DAQMODULES_LT_STREAMING_ENABLE_TLS
-    discoveryClient.initMdnsClient(List<IString>(CONST_LT_SERVICE_NAME, CONST_LTS_SERVICE_NAME, CONST_WS_SERVICE_NAME));
-#else
     discoveryClient.initMdnsClient(List<IString>(CONST_LT_SERVICE_NAME, CONST_WS_SERVICE_NAME));
-#endif
     loggerComponent = this->context.getLogger().getOrAddComponent("StreamingLTClient");
 }
 
@@ -88,11 +84,6 @@ DictPtr<IString, IDeviceType> WebsocketStreamingClientModule::onGetAvailableDevi
     result.set(websocketDeviceType.getId(), websocketDeviceType);
     result.set(oldWebsocketDeviceType.getId(), oldWebsocketDeviceType);
 
-#if DAQMODULES_LT_STREAMING_ENABLE_TLS
-    const auto secureWebsocketDeviceType = WsStreamingDevice::createNewSecureType();
-    result.set(secureWebsocketDeviceType.getId(), secureWebsocketDeviceType);
-#endif
-
     return result;
 }
 
@@ -102,11 +93,6 @@ DictPtr<IString, IStreamingType> WebsocketStreamingClientModule::onGetAvailableS
 
     auto websocketStreamingType = WsStreaming::createType();
     result.set(websocketStreamingType.getId(), websocketStreamingType);
-
-#if DAQMODULES_LT_STREAMING_ENABLE_TLS
-    auto secureWebsocketStreamingType = WsStreaming::createSecureType();
-    result.set(secureWebsocketStreamingType.getId(), secureWebsocketStreamingType);
-#endif
 
     return result;
 }
@@ -132,17 +118,17 @@ DevicePtr WebsocketStreamingClientModule::onCreateDevice(const StringPtr& connec
 
     PropertyObjectPtr deviceConfig = config;
     if (!deviceConfig.assigned())
-        deviceConfig = createDefaultDeviceConfig(formedConnectionStr);
+        deviceConfig = WsStreamingDevice::createDefaultConfig();
 
     std::scoped_lock lock(sync);
 
     std::string localId = fmt::format("websocket_pseudo_device{}", deviceIndex++);
-    auto deviceType = createDeviceType(formedConnectionStr);
+    auto deviceType = WsStreamingDevice::createNewType();
     checkErrorInfo(deviceType.asPtr<IComponentTypePrivate>()->setModuleInfo(moduleInfo));
     auto device = createWithImplementation<IDevice, WsStreamingDevice>(context, parent, localId, formedConnectionStr, deviceType, deviceConfig);
 
     // Set the connection info for the device
-    const auto wsStreamingType = createStreamingType(formedConnectionStr);
+    const auto wsStreamingType = WsStreaming::createType();
 
     ServerCapabilityConfigPtr connectionInfo = device.getInfo().getConfigurationConnectionInfo();
     connectionInfo.setProtocolId(wsStreamingType.getId());
@@ -188,7 +174,7 @@ StreamingPtr WebsocketStreamingClientModule::onCreateStreaming(const StringPtr& 
 
     PropertyObjectPtr streamingConfig = config;
     if (!streamingConfig.assigned())
-        streamingConfig = createDefaultStreamingConfig(formNewStyleConnectionString(connectionString));
+        streamingConfig = WsStreaming::createDefaultConfig();
 
     const StringPtr str = formConnectionString(connectionString, streamingConfig);
     auto streaming = createWithImplementation<IStreaming, WsStreaming>(str, context, streamingConfig);
@@ -198,14 +184,8 @@ StreamingPtr WebsocketStreamingClientModule::onCreateStreaming(const StringPtr& 
 
 Bool WebsocketStreamingClientModule::onCompleteServerCapability(const ServerCapabilityPtr& source, const ServerCapabilityConfigPtr& target)
 {
-    const auto protoId = target.getProtocolId();
-#if DAQMODULES_LT_STREAMING_ENABLE_TLS
-    if (protoId != CONST_LT_STREAMING_ID && protoId != CONST_LTS_STREAMING_ID)
+    if (target.getProtocolId() != CONST_LT_STREAMING_ID)
         return false;
-#else
-    if (protoId != CONST_LT_STREAMING_ID)
-        return false;
-#endif
 
     if (source.getConnectionType() != "TCP/IP")
         return false;
@@ -223,15 +203,12 @@ Bool WebsocketStreamingClientModule::onCompleteServerCapability(const ServerCapa
         return false;
     }
 
-    const bool isSecure = (protoId == CONST_LTS_STREAMING_ID);
     auto port = target.getPort();
     if (port == -1)
     {
-        port = (isSecure) ? DEFAULT_WSS_STREAMING_PORT : DEFAULT_WS_STREAMING_PORT;
+        port = DEFAULT_WS_STREAMING_PORT;
         target.setPort(port);
-        LOG_W("LT {}server capability is missing port. Defaulting to {}",
-              isSecure ? "secure " : "",
-              std::to_string(static_cast<uint16_t>(port)))
+        LOG_W("LT server capability is missing port. Defaulting to {}", std::to_string(static_cast<uint16_t>(port)))
     }
 
     const auto path = target.hasProperty("Path") ? target.getPropertyValue("Path") : "";
@@ -246,7 +223,7 @@ Bool WebsocketStreamingClientModule::onCompleteServerCapability(const ServerCapa
         if (source.getPrefix() == target.getPrefix())
             connectionString = addrInfo.getConnectionString();
         else
-            connectionString = createUrlConnectionString(isSecure, address, port, path);
+            connectionString = createUrlConnectionString(address, port, path);
         const auto targetAddrInfo = AddressInfoBuilder()
                                         .setAddress(address)
                                         .setReachabilityStatus(addrInfo.getReachabilityStatus())
@@ -262,53 +239,11 @@ Bool WebsocketStreamingClientModule::onCompleteServerCapability(const ServerCapa
     return true;
 }
 
-PropertyObjectPtr WebsocketStreamingClientModule::createDefaultDeviceConfig(const StringPtr& connectionString)
-{
-#if DAQMODULES_LT_STREAMING_ENABLE_TLS
-    if (isSecureConnection(connectionString))
-        return WsStreamingDevice::createDefaultSecureConfig();
-#endif
-
-    return WsStreamingDevice::createDefaultConfig();
-}
-
-PropertyObjectPtr WebsocketStreamingClientModule::createDefaultStreamingConfig(const StringPtr& connectionString)
-{
-#if DAQMODULES_LT_STREAMING_ENABLE_TLS
-    if (isSecureConnection(connectionString))
-        return WsStreaming::createDefaultSecureConfig();
-#endif
-
-    return WsStreaming::createDefaultConfig();
-}
-
-DeviceTypePtr WebsocketStreamingClientModule::createDeviceType(const StringPtr& connectionString)
-{
-#if DAQMODULES_LT_STREAMING_ENABLE_TLS
-    if (isSecureConnection(connectionString))
-        return WsStreamingDevice::createNewSecureType();
-#endif
-
-    return WsStreamingDevice::createNewType();
-}
-
-StreamingTypePtr WebsocketStreamingClientModule::createStreamingType(const StringPtr& connectionString)
-{
-#if DAQMODULES_LT_STREAMING_ENABLE_TLS
-    if (isSecureConnection(connectionString))
-        return WsStreaming::createSecureType();
-#endif
-
-    return WsStreaming::createType();
-}
-
-StringPtr WebsocketStreamingClientModule::createUrlConnectionString(bool secureType,
-                                                                    const StringPtr& host,
+StringPtr WebsocketStreamingClientModule::createUrlConnectionString(const StringPtr& host,
                                                                     const IntegerPtr& port,
                                                                     const StringPtr& path)
 {
-    const auto prefix = secureType ? CONST_LTS_STREAMING_PREFIX : CONST_LT_STREAMING_PREFIX;
-    return String(fmt::format("{}://{}:{}{}", prefix, host, port, path));
+    return String(fmt::format("{}://{}:{}{}", CONST_LT_STREAMING_PREFIX, host, port, path));
 }
 
 StringPtr WebsocketStreamingClientModule::formConnectionString(const StringPtr& connectionString,
@@ -316,7 +251,6 @@ StringPtr WebsocketStreamingClientModule::formConnectionString(const StringPtr& 
                                                                ConnectionParameters* outParams)
 {
     std::string urlString = formNewStyleConnectionString(connectionString).toStdString();
-    bool isSecure = isSecureConnection(urlString);
     bool portFromConfig = false;
     bool portFromConfigIsDefault = false;
     std::smatch match;
@@ -343,12 +277,7 @@ StringPtr WebsocketStreamingClientModule::formConnectionString(const StringPtr& 
 
         if (outParams->port == 0 && config.assigned())
         {
-            if ((portFromConfig = (isSecure && config.hasProperty(PROPERTY_WSS_STREAMING_PORT_CLIENT))))
-            {
-                outParams->port = config.getPropertyValue(PROPERTY_WSS_STREAMING_PORT_CLIENT);
-                portFromConfigIsDefault = outParams->port == DEFAULT_WSS_STREAMING_PORT;
-            }
-            else if ((portFromConfig = (!isSecure && config.hasProperty(PROPERTY_WS_STREAMING_PORT_CLIENT))))
+            if ((portFromConfig = config.hasProperty(PROPERTY_WS_STREAMING_PORT_CLIENT)))
             {
                 outParams->port = config.getPropertyValue(PROPERTY_WS_STREAMING_PORT_CLIENT);
                 portFromConfigIsDefault = outParams->port == DEFAULT_WS_STREAMING_PORT;
@@ -361,7 +290,7 @@ StringPtr WebsocketStreamingClientModule::formConnectionString(const StringPtr& 
         DAQ_THROW_EXCEPTION(InvalidParameterException, "Could not parse connection string: {}", connectionString);
     }
     if (outParams->port == 0)
-        outParams->port = isSecure ? DEFAULT_WSS_STREAMING_PORT : DEFAULT_WS_STREAMING_PORT;
+        outParams->port = DEFAULT_WS_STREAMING_PORT;
 
     std::string output = outParams->prefix + outParams->host;
     if (match[3].matched || (portFromConfig && !portFromConfigIsDefault))
@@ -380,38 +309,24 @@ StringPtr WebsocketStreamingClientModule::formNewStyleConnectionString(const Str
 
 DeviceInfoPtr WebsocketStreamingClientModule::populateDiscoveredDevice(const MdnsDiscoveredDevice& discoveredDevice)
 {
-    StreamingTypePtr streamingType;
-    DeviceTypePtr deviceType;
-    bool isSecure = false;
-    if (discoveredDevice.serviceName == CONST_LT_SERVICE_NAME || discoveredDevice.serviceName == CONST_WS_SERVICE_NAME)
-    {
-        isSecure = false;
-        streamingType = WsStreaming::createType();
-        deviceType = WsStreamingDevice::createNewType();
-    }
-#if DAQMODULES_LT_STREAMING_ENABLE_TLS
-    else if (discoveredDevice.serviceName == CONST_LTS_SERVICE_NAME)
-    {
-        isSecure = true;
-        streamingType = WsStreaming::createSecureType();
-        deviceType = WsStreamingDevice::createNewSecureType();
-    }
-#endif
-    else
+    if (!isSupportedServiceName(discoveredDevice.serviceName))
     {
         DAQ_THROW_EXCEPTION(InvalidParameterException,
                             "Discovered device service name \"{}\" is not supported by the WebsocketStreamingClientModule.",
                             discoveredDevice.serviceName);
     }
 
+    const StreamingTypePtr streamingType = WsStreaming::createType();
+    const DeviceTypePtr deviceType = WsStreamingDevice::createNewType();
+
     auto cap = ServerCapability(streamingType.getId(), streamingType.getId(), ProtocolType::Streaming);
 
-    auto addAddressInfo = [&cap, &discoveredDevice, isSecure](const std::unordered_set<std::string>& ipAddresses, const std::string& type)
+    auto addAddressInfo = [&cap, &discoveredDevice](const std::unordered_set<std::string>& ipAddresses, const std::string& type)
     {
         for (const auto& ipAddr : ipAddresses)
         {
             auto connectionStr = createUrlConnectionString(
-                isSecure, ipAddr, discoveredDevice.servicePort, discoveredDevice.getPropertyOrDefault("path", "/"));
+                ipAddr, discoveredDevice.servicePort, discoveredDevice.getPropertyOrDefault("path", "/"));
             cap.addConnectionString(connectionStr);
             cap.addAddress(ipAddr);
             const auto addressInfo = AddressInfoBuilder()
@@ -440,23 +355,9 @@ DeviceInfoPtr WebsocketStreamingClientModule::populateDiscoveredDevice(const Mdn
         deviceType);
 }
 
-bool WebsocketStreamingClientModule::isSecureConnection(const std::string& connectionString)
-{
-    const auto securePrefix = std::string(CONST_LTS_STREAMING_PREFIX) + "://";
-    return connectionString.find(securePrefix) != std::string::npos;
-}
-
 bool WebsocketStreamingClientModule::isSupportedServiceName(const std::string& serviceName)
 {
-    if (serviceName == CONST_LT_SERVICE_NAME || serviceName == CONST_WS_SERVICE_NAME)
-        return true;
-
-#if DAQMODULES_LT_STREAMING_ENABLE_TLS
-    if (serviceName == CONST_LTS_SERVICE_NAME)
-        return true;
-#endif
-
-    return false;
+    return serviceName == CONST_LT_SERVICE_NAME || serviceName == CONST_WS_SERVICE_NAME;
 }
 
 END_NAMESPACE_OPENDAQ_WEBSOCKET_STREAMING_CLIENT_MODULE

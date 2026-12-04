@@ -38,17 +38,7 @@ protected:
 
     static StringPtr createUrlConnectionString(const StringPtr& host, const IntegerPtr& port, const StringPtr& path)
     {
-        return WebsocketStreamingClientModule::createUrlConnectionString(false, host, port, path);
-    }
-
-    static StringPtr createUrlConnectionString(bool secureType, const StringPtr& host, const IntegerPtr& port, const StringPtr& path)
-    {
-        return WebsocketStreamingClientModule::createUrlConnectionString(secureType, host, port, path);
-    }
-
-    static bool isSecureConnection(const std::string& connectionString)
-    {
-        return WebsocketStreamingClientModule::isSecureConnection(connectionString);
+        return WebsocketStreamingClientModule::createUrlConnectionString(host, port, path);
     }
 
     static bool acceptsConnectionParameters(const ModulePtr& module, const StringPtr& connectionString, const PropertyObjectPtr& config)

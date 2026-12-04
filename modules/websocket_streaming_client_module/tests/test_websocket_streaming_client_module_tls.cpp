@@ -19,15 +19,6 @@ PropertyObjectPtr tlsStreamingConfig(const ModulePtr& module)
 
 #ifdef LT_STREAMING_TLS_WITHOUT_SIGN
 
-TEST_F(WebsocketStreamingClientModuleTest, DefaultSecureStreamingConfigWithoutSign)
-{
-    auto module = CreateModule();
-    auto config = module.getAvailableStreamingTypes().get("OpenDAQLTStreamingSecure").createDefaultConfig();
-
-    ASSERT_EQ(config.getAllProperties().getCount(), 1u);
-    ASSERT_EQ(config.getPropertyValue(PROPERTY_WSS_STREAMING_PORT_CLIENT), DEFAULT_WSS_STREAMING_PORT);
-}
-
 TEST_F(WebsocketStreamingClientModuleTest, TlsOptionWithoutSignNeedsNoCertificates)
 {
     // Nothing stops the connection before it is made, so it fails only because nothing listens on the port
@@ -67,16 +58,6 @@ TEST_F(WebsocketStreamingClientModuleTest, TlsOptionRejectsEmptyCaWithMtlsEnable
     ASSERT_THROW_MSG(module.createStreaming("daq.lt://127.0.0.1:1/", config),
                      InvalidParameterException,
                      "TLS CA certificate file path is not configured");
-}
-
-TEST_F(WebsocketStreamingClientModuleTest, SecureStreamingCompletesNullConfig)
-{
-    // A missing configuration is completed with the secure defaults, so the constructor reaches
-    // the certificate check instead of dereferencing a null configuration object.
-    ASSERT_THROW_MSG((createWithImplementation<IStreaming, WsStreaming>(
-                          String("daq.lts://127.0.0.1:1/"), NullContext(), nullptr)),
-                     InvalidParameterException,
-                     "TLS certificate or key file path is not configured");
 }
 
 TEST_F(WebsocketStreamingClientModuleTest, TlsOptionCompletesPartialConfig)
@@ -139,31 +120,3 @@ TEST_F(WebsocketStreamingClientModuleTest, TlsOptionWithoutVerificationNeedsNoCa
 }
 
 #endif
-
-TEST_F(WebsocketStreamingClientModuleTest, PopulateDiscoveredDeviceLtsService)
-{
-    const auto info = populateDiscoveredDevice(makeDiscoveredDevice(CONST_LTS_SERVICE_NAME, 7435));
-    const auto cap = firstCapability(info);
-
-    ASSERT_EQ(cap.getProtocolId(), CONST_LTS_STREAMING_ID);
-    ASSERT_EQ(cap.getProtocolName(), CONST_LTS_STREAMING_ID);
-    ASSERT_EQ(cap.getPrefix(), CONST_LTS_STREAMING_PREFIX);
-    ASSERT_EQ(cap.getProtocolType(), ProtocolType::Streaming);
-    ASSERT_EQ(cap.getPort(), 7435);
-    ASSERT_EQ(info.getDeviceType().getId(), CONST_LTS_STREAMING_ID);
-}
-
-TEST_F(WebsocketStreamingClientModuleTest, CompleteServerCapabilityBuildsString)
-{
-    auto module = CreateModule();
-
-    auto target = ServerCapability(CONST_LTS_STREAMING_ID, CONST_LTS_STREAMING_ID, ProtocolType::Streaming);
-    target.setPrefix(CONST_LTS_STREAMING_PREFIX);
-    target.setPort(7435);
-
-    ASSERT_TRUE(completeServerCapability(module, makeSourceCapability("192.168.1.10", "daq.opcua"), target));
-
-    ASSERT_EQ(target.getConnectionString(), "daq.lts://192.168.1.10:7435");
-    ASSERT_EQ(target.getAddresses().getCount(), 1u);
-    ASSERT_EQ(target.getAddresses()[0], "192.168.1.10");
-}

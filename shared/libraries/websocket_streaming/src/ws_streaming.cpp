@@ -119,21 +119,6 @@ StreamingTypePtr WsStreaming::createType()
         .build();
 }
 
-#if DAQMODULES_LT_STREAMING_ENABLE_TLS
-
-StreamingTypePtr WsStreaming::createSecureType()
-{
-    return StreamingTypeBuilder()
-    .setId(CONST_LTS_STREAMING_ID)
-        .setName("openDAQ WebSocket Streaming")
-        .setDescription("Streaming from devices using the WebSocket Streaming Protocol and TLS encryption")
-        .setDefaultConfig(createDefaultSecureConfig())
-        .setConnectionStringPrefix(CONST_LTS_STREAMING_PREFIX)
-        .build();
-}
-
-#endif
-
 WsStreaming::WsStreaming(
         const StringPtr& connectionString,
         const ContextPtr& context,
@@ -147,38 +132,21 @@ WsStreaming::WsStreaming(
 
     // The ws-streaming library wants a URL like ws://1.2.3.4:7418/foo.
     // So we simply need to replace the daq.lt:// prefix with ws://
-    // and daq.lts:// with wss:// for secure channel
     wsConnectionString = connectionString.toStdString();
     boost::replace_all(wsConnectionString, "daq.lt://", "ws://");
     boost::replace_all(wsConnectionString, "daq.ws://", "ws://");
-    boost::replace_all(wsConnectionString, "daq.lts://", "wss://");
-    boost::replace_all(wsConnectionString, "daq.wss://", "wss://");
-    isSecureChannel = wsConnectionString.find("wss://") != std::string::npos;
 
-#if !DAQMODULES_LT_STREAMING_ENABLE_TLS
-    if (isSecureChannel)
+    const auto effectiveConfig = populateConfigFromDefault(config);
+
+    // The connection runs over the transport option its config selects
+    const StringPtr optionId = effectiveConfig.getPropertyValue(TransportOptionConfigProperty);
+    if (!DefaultLtTransportOptions().hasKey(optionId))
+        DAQ_THROW_EXCEPTION(NotFoundException, "The LT client has no transport option \"{}\"", optionId);
+
+    if (optionId != CONST_LT_TRANSPORT_WS)
     {
-        DAQ_THROW_EXCEPTION(InvalidParameterException,
-            "Cannot connect to {}: this module was built without TLS support",
-            connectionString.toStdString());
-    }
-
-#endif
-
-    const auto effectiveConfig = populateConfigFromDefault(config, isSecureChannel);
-
-    // A daq.lt:// connection runs over the transport option its config selects
-    if (!isSecureChannel && effectiveConfig.hasProperty(TransportOptionConfigProperty))
-    {
-        const StringPtr optionId = effectiveConfig.getPropertyValue(TransportOptionConfigProperty);
-        if (!DefaultLtTransportOptions().hasKey(optionId))
-            DAQ_THROW_EXCEPTION(NotFoundException, "The LT client has no transport option \"{}\"", optionId);
-
-        if (optionId != CONST_LT_TRANSPORT_WS)
-        {
-            isSecureChannel = true;
-            boost::replace_first(wsConnectionString, "ws://", "wss://");
-        }
+        isSecureChannel = true;
+        boost::replace_first(wsConnectionString, "ws://", "wss://");
     }
 
 #if DAQMODULES_LT_STREAMING_ENABLE_TLS
@@ -345,14 +313,9 @@ WsStreaming::~WsStreaming()
     disconnect();
 }
 
-PropertyObjectPtr WsStreaming::populateConfigFromDefault(const PropertyObjectPtr& config, bool secure)
+PropertyObjectPtr WsStreaming::populateConfigFromDefault(const PropertyObjectPtr& config)
 {
-#if DAQMODULES_LT_STREAMING_ENABLE_TLS
-    const auto defaultConfig = secure ? createDefaultSecureConfig() : createDefaultConfig();
-#else
-    (void) secure;
     const auto defaultConfig = createDefaultConfig();
-#endif
 
     if (!config.assigned())
         return defaultConfig;
@@ -386,31 +349,6 @@ PropertyObjectPtr WsStreaming::createDefaultConfig()
 
     return obj;
 }
-
-#if DAQMODULES_LT_STREAMING_ENABLE_TLS
-
-PropertyObjectPtr WsStreaming::createDefaultSecureConfig()
-{
-    constexpr Int minPortValue = 0;
-    constexpr Int maxPortValue = 65535;
-
-    auto defaultConfig = PropertyObject();
-
-    {
-        auto builder = IntPropertyBuilder(PROPERTY_WSS_STREAMING_PORT_CLIENT, DEFAULT_WSS_STREAMING_PORT)
-                           .setMinValue(minPortValue)
-                           .setMaxValue(maxPortValue);
-        defaultConfig.addProperty(builder.build());
-    }
-
-#ifndef LT_STREAMING_TLS_WITHOUT_SIGN
-    addCertificateProperties(defaultConfig);
-#endif
-
-    return defaultConfig;
-}
-
-#endif
 
 void WsStreaming::onSetActive(bool active)
 {
