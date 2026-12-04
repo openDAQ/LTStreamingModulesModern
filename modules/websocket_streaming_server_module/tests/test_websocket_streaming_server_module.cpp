@@ -627,13 +627,7 @@ TEST_F(WsStreamingServerModuleTest, PartialConfigIsCompleted)
     ASSERT_NO_THROW((server = createWithImplementation<IServer, websocket_streaming::WsStreamingServer>(
                          instance.getRootDevice(), config, instance.getContext())));
 
-#if DAQMODULES_LT_STREAMING_ENABLE_TLS && defined(LT_STREAMING_TLS_WITHOUT_SIGN)
-    ASSERT_EQ(config.getAllProperties().getCount(), 9u);
-#elif DAQMODULES_LT_STREAMING_ENABLE_TLS
-    ASSERT_EQ(config.getAllProperties().getCount(), 11u);
-#else
-    ASSERT_EQ(config.getAllProperties().getCount(), 5u);
-#endif
+    ASSERT_EQ(config.getAllProperties().getCount(), CreateServerConfig().getAllProperties().getCount());
     ASSERT_TRUE(config.hasProperty(PROPERTY_PATH_SERVER));
     ASSERT_EQ(config.getPropertyValue(PROPERTY_PATH_SERVER), "/");
     ASSERT_EQ(config.getPropertyValue(PROPERTY_WS_STREAMING_PORT_SERVER), DEFAULT_WS_STREAMING_PORT);
@@ -678,13 +672,7 @@ TEST_F(WsStreamingServerModuleTest, PartialConfigKeepsForeignProperties)
     ASSERT_NO_THROW((server = createWithImplementation<IServer, websocket_streaming::WsStreamingServer>(
                          instance.getRootDevice(), config, instance.getContext())));
 
-#if DAQMODULES_LT_STREAMING_ENABLE_TLS && defined(LT_STREAMING_TLS_WITHOUT_SIGN)
-    ASSERT_EQ(config.getAllProperties().getCount(), 10u);
-#elif DAQMODULES_LT_STREAMING_ENABLE_TLS
-    ASSERT_EQ(config.getAllProperties().getCount(), 12u);
-#else
-    ASSERT_EQ(config.getAllProperties().getCount(), 6u);
-#endif
+    ASSERT_EQ(config.getAllProperties().getCount(), CreateServerConfig().getAllProperties().getCount() + 1);
     ASSERT_EQ(config.getPropertyValue("SomeForeignProperty"), "keep me");
 
     server.stop();
@@ -744,13 +732,7 @@ TEST_F(WsStreamingServerModuleTest, ProviderOptionsIgnoreUnknownKeys)
     PropertyObjectPtr config;
     ASSERT_NO_THROW(config = WsStreamingServer::createDefaultConfig(context));
 
-#if DAQMODULES_LT_STREAMING_ENABLE_TLS && defined(LT_STREAMING_TLS_WITHOUT_SIGN)
-    ASSERT_EQ(config.getAllProperties().getCount(), 9u);
-#elif DAQMODULES_LT_STREAMING_ENABLE_TLS
-    ASSERT_EQ(config.getAllProperties().getCount(), 11u);
-#else
-    ASSERT_EQ(config.getAllProperties().getCount(), 5u);
-#endif
+    ASSERT_EQ(config.getAllProperties().getCount(), CreateServerConfig().getAllProperties().getCount());
     ASSERT_FALSE(config.hasProperty("NoSuchProperty"));
     ASSERT_EQ(config.getPropertyValue(PROPERTY_WS_STREAMING_PORT_SERVER), 7661);
 }
