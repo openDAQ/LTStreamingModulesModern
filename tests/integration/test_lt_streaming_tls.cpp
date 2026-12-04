@@ -215,6 +215,14 @@ protected:
         return cfg;
     }
 
+    static ModulePtr clientModule(const InstancePtr& instance)
+    {
+        for (const auto& module : instance.getModuleManager().getModules())
+            if (module.getModuleInfo().getName() == "OpenDAQWebsocketClientModule")
+                return module;
+        return nullptr;
+    }
+
     static ListPtr<IConnectedClientInfo> connectedClients(const InstancePtr& serverInstance)
     {
         return serverInstance.getRootDevice().getInfo().getConnectedClientsInfo();
@@ -372,6 +380,24 @@ TEST_F(LtStreamingTlsTest, BothChannelsInsecureClient)
     auto client = createClientInstance();
     auto device = client.addDevice("daq.lt://127.0.0.1:7617/");
     runStreamingExchange(server, device);
+}
+
+// Called directly, the client module connects at the Port of its config: nothing listens at the port of the string
+TEST_F(LtStreamingTlsTest, ClientModuleConnectsAtConfigPort)
+{
+    auto server = createServerInstanceWithDevice();
+    server.addServer(SERVER_TYPE_ID, insecureServerConfig(server, 7661));
+
+    auto client = createClientInstance();
+    const auto module = clientModule(client);
+    ASSERT_TRUE(module.assigned());
+
+    auto config = module.getAvailableStreamingTypes().get(CONST_LT_STREAMING_ID).createDefaultConfig();
+    config.setPropertyValue(PortConfigProperty, 7661);
+
+    StreamingPtr streaming;
+    ASSERT_NO_THROW(streaming = module.createStreaming("daq.lt://127.0.0.1:1/", config));
+    ASSERT_EQ(streaming.getConnectionString(), "daq.lt://127.0.0.1:7661/");
 }
 
 #ifndef LT_STREAMING_TLS_WITHOUT_SIGN
