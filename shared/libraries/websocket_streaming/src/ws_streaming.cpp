@@ -131,7 +131,13 @@ WsStreaming::WsStreaming(
     {
         LOG_I("Secure channel requested, enabling TLS");
 
-        if (effectiveConfig.getPropertyValue(PROPERTY_VERIFY_SERVER_CERT_CLIENT).asPtr<IBoolean>() == False)
+#ifdef LT_STREAMING_TLS_WITHOUT_SIGN
+        const bool verifyServer = false;
+#else
+        const bool verifyServer = (effectiveConfig.getPropertyValue(PROPERTY_VERIFY_SERVER_CERT_CLIENT).asPtr<IBoolean>() == True);
+#endif
+
+        if (!verifyServer)
         {
             LOG_W("Server certificate verification is disabled: the connection is encrypted, but the server "
                   "is not authenticated. Your connection is vulnerable to man-in-the-middle attacks.");
@@ -145,6 +151,7 @@ WsStreaming::WsStreaming(
                 DAQ_THROW_EXCEPTION(InvalidParameterException, "Cannot enable TLS: {}", e.what());
             }
         }
+#ifndef LT_STREAMING_TLS_WITHOUT_SIGN
         else
         {
             std::string certFilePath;
@@ -181,6 +188,7 @@ WsStreaming::WsStreaming(
                 DAQ_THROW_EXCEPTION(InvalidParameterException, "Cannot load the TLS secrets: {}", e.what());
             }
         }
+#endif
     }
 
 #endif
@@ -208,22 +216,31 @@ void WsStreaming::connect()
 
 #if DAQMODULES_LT_STREAMING_ENABLE_TLS
 
+#ifdef LT_STREAMING_TLS_WITHOUT_SIGN
+        // This build has no certificate settings to point at: it trusts any server and sends no certificate
+        const char* const handshakeHint = "The server may require a client certificate, which this build does not send";
+        const char* const rejectionHint = "This usually means the server requires a client certificate, which this build does not send";
+#else
+        const char* const handshakeHint =
+            "Check the server certificate and the configured CA certificate, and the client certificate if mutual TLS is enabled";
+        const char* const rejectionHint = "This usually means the server rejected the client certificate";
+#endif
+
         // A failure raised by the TLS layer means the peer was reached but not trusted.
         // That is an authentication problem.
         if (ec.category() == boost::asio::error::get_ssl_category())
         {
             DAQ_THROW_EXCEPTION(AuthenticationFailedException,
-                "TLS handshake with {} failed: {}. Check the server certificate and the configured "
-                "CA certificate, and the client certificate if mutual TLS is enabled",
-                connectionString.toStdString(), ec.message());
+                "TLS handshake with {} failed: {}. {}",
+                connectionString.toStdString(), ec.message(), handshakeHint);
         }
 
         if (isTlsRejection(isSecureChannel, ec))
         {
             DAQ_THROW_EXCEPTION(AuthenticationFailedException,
                 "Failed to connect to {}: the peer closed the TLS connection during or right after "
-                "the handshake ({}). This usually means the server rejected the client certificate",
-                connectionString.toStdString(), ec.message());
+                "the handshake ({}). {}",
+                connectionString.toStdString(), ec.message(), rejectionHint);
         }
 
 #endif
@@ -319,6 +336,7 @@ PropertyObjectPtr WsStreaming::createDefaultSecureConfig()
         defaultConfig.addProperty(builder.build());
     }
 
+#ifndef LT_STREAMING_TLS_WITHOUT_SIGN
     {
         auto builder = BoolPropertyBuilder(PROPERTY_VERIFY_SERVER_CERT_CLIENT, DEFAULT_VERIFY_SERVER_CERT);
         defaultConfig.addProperty(builder.build());
@@ -351,6 +369,7 @@ PropertyObjectPtr WsStreaming::createDefaultSecureConfig()
                            .setVisible(EvalValue(verifyingServer));
         defaultConfig.addProperty(builder.build());
     }
+#endif
 
     return defaultConfig;
 }

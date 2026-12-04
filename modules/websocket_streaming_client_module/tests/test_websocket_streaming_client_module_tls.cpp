@@ -3,6 +3,26 @@
 
 #include "test_websocket_streaming_client_module.h"
 
+#ifdef LT_STREAMING_TLS_WITHOUT_SIGN
+
+TEST_F(WebsocketStreamingClientModuleTest, DefaultSecureStreamingConfigWithoutSign)
+{
+    auto module = CreateModule();
+    auto config = module.getAvailableStreamingTypes().get("OpenDAQLTStreamingSecure").createDefaultConfig();
+
+    ASSERT_EQ(config.getAllProperties().getCount(), 1u);
+    ASSERT_EQ(config.getPropertyValue(PROPERTY_WSS_STREAMING_PORT_CLIENT), DEFAULT_WSS_STREAMING_PORT);
+}
+
+TEST_F(WebsocketStreamingClientModuleTest, SecureStreamingWithoutSignNeedsNoCertificates)
+{
+    // Nothing stops the connection before it is made, so it fails only because nothing listens on the port
+    auto module = CreateModule();
+    ASSERT_THROW(module.createStreaming("daq.lts://127.0.0.1:1/", nullptr), NotFoundException);
+}
+
+#else
+
 TEST_F(WebsocketStreamingClientModuleTest, SecureStreamingDefaultConfigRejectsEmptyCertKey)
 {
     auto module = CreateModule();
@@ -107,6 +127,8 @@ TEST_F(WebsocketStreamingClientModuleTest, SecureStreamingWithoutVerificationNee
 
     ASSERT_THROW(module.createStreaming("daq.lts://127.0.0.1:1/", config), NotFoundException);
 }
+
+#endif
 
 TEST_F(WebsocketStreamingClientModuleTest, PopulateDiscoveredDeviceLtsService)
 {

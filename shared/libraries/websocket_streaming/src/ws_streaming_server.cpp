@@ -122,11 +122,13 @@ PropertyObjectPtr WsStreamingServer::createDefaultConfig()
         defaultConfig.addProperty(builder.build());
     }
 
+#ifndef LT_STREAMING_TLS_WITHOUT_SIGN
     {
         auto builder = BoolPropertyBuilder(PROPERTY_ENABLE_MTLS_SERVER, DEFAULT_ENABLE_MTLS)
                            .setVisible(EvalValue(std::string("$") + PROPERTY_ENABLE_WSS_STREAMING_PORT_SERVER + " == 1"));
         defaultConfig.addProperty(builder.build());
     }
+#endif
 
     {
         auto builder = IntPropertyBuilder(PROPERTY_WSS_STREAMING_PORT_SERVER, DEFAULT_WSS_STREAMING_PORT)
@@ -148,12 +150,14 @@ PropertyObjectPtr WsStreamingServer::createDefaultConfig()
         defaultConfig.addProperty(builder.build());
     }
 
+#ifndef LT_STREAMING_TLS_WITHOUT_SIGN
     {
         auto builder = StringPropertyBuilder(PROPERTY_WSS_CA_CERT_FILE_PATH_SERVER, DEFAULT_WSS_CA_CERT_FILE_PATH)
                            .setVisible(EvalValue(std::string("($") + PROPERTY_ENABLE_WSS_STREAMING_PORT_SERVER + " == 1) && ($" +
                                                  PROPERTY_ENABLE_MTLS_SERVER + " == 1)"));
         defaultConfig.addProperty(builder.build());
     }
+#endif
 
 #endif
 
@@ -237,7 +241,9 @@ WsStreamingServer::WsStreamingServer(
 
     if (_wss_channel_enabled)
     {
+        // An empty CA file is how the listener is told not to ask clients for a certificate
         std::string ca_cert;
+#ifndef LT_STREAMING_TLS_WITHOUT_SIGN
         _mtls_enabled = (this->config.getPropertyValue(PROPERTY_ENABLE_MTLS_SERVER).asPtr<IBoolean>().getValue(False) == True);
         if (_mtls_enabled)
         {
@@ -247,6 +253,7 @@ WsStreamingServer::WsStreamingServer(
                 DAQ_THROW_EXCEPTION(InvalidParameterException, "Mutual TLS is enabled but no CA certificate file path is configured");
             }
         }
+#endif
         std::string server_cert = this->config.getPropertyValue(PROPERTY_WSS_CERT_FILE_PATH_SERVER).asPtr<IString>().toStdString();
         std::string server_key = this->config.getPropertyValue(PROPERTY_WSS_KEY_FILE_PATH_SERVER).asPtr<IString>().toStdString();
 
