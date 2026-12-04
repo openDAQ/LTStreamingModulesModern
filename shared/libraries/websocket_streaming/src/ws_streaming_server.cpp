@@ -317,37 +317,18 @@ wss::server& WsStreamingServer::getWsServer() noexcept
     return _server;
 }
 
+// One service for both channels, at the plaintext port when that channel is enabled: mDNS carries no
+// channel, so a client learns of the TLS one from the server capability
 ListPtr<IPropertyObject> WsStreamingServer::getDiscoveryConfigs()
 {
-    auto discoveryConfigs = List<IPropertyObject>();
-    if (_ws_channel_enabled)
-    {
-        auto discoveryConfig = PropertyObject();
-        discoveryConfig.addProperty(StringProperty("ServiceName", CONST_LT_SERVICE_NAME));
-        discoveryConfig.addProperty(StringProperty("ServiceCap", CONST_SERVICE_CAPABILITY));
-        discoveryConfig.addProperty(StringProperty("Path", String(_path)));
-        discoveryConfig.addProperty(IntProperty("Port", Integer(_ws_port)));
-        discoveryConfig.addProperty(StringProperty("ProtocolVersion", ""));
+    auto discoveryConfig = PropertyObject();
+    discoveryConfig.addProperty(StringProperty("ServiceName", CONST_LT_SERVICE_NAME));
+    discoveryConfig.addProperty(StringProperty("ServiceCap", CONST_SERVICE_CAPABILITY));
+    discoveryConfig.addProperty(StringProperty("Path", String(_path)));
+    discoveryConfig.addProperty(IntProperty("Port", Integer(_ws_channel_enabled ? _ws_port : _wss_port)));
+    discoveryConfig.addProperty(StringProperty("ProtocolVersion", ""));
 
-        discoveryConfigs.pushBack(std::move(discoveryConfig));
-    }
-
-#if DAQMODULES_LT_STREAMING_ENABLE_TLS
-
-    if (_wss_channel_enabled)
-    {
-        auto discoveryConfig = PropertyObject();
-        discoveryConfig.addProperty(StringProperty("ServiceName", CONST_LTS_SERVICE_NAME));
-        discoveryConfig.addProperty(StringProperty("ServiceCap", CONST_SERVICE_CAPABILITY));
-        discoveryConfig.addProperty(StringProperty("Path", String(_path)));
-        discoveryConfig.addProperty(IntProperty("Port", Integer(_wss_port)));
-        discoveryConfig.addProperty(StringProperty("ProtocolVersion", ""));
-
-        discoveryConfigs.pushBack(std::move(discoveryConfig));
-    }
-
-#endif
-    return discoveryConfigs;
+    return List<IPropertyObject>(discoveryConfig);
 }
 
 void WsStreamingServer::onStopServer()

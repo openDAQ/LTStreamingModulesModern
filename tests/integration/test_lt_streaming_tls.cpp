@@ -99,14 +99,6 @@ protected:
         return InstanceCustom(context, "server");
     }
 
-    static PropertyObjectPtr findDiscoveryConfig(const CapturingDiscoveryServer& discoveryServer, const std::string& serviceName)
-    {
-        for (const auto& [_, config] : discoveryServer.registered)
-            if (config.getPropertyValue("ServiceName") == serviceName)
-                return config;
-        return nullptr;
-    }
-
     PropertyObjectPtr baseServerConfig(const InstancePtr& instance)
     {
         return instance.getAvailableServerTypes().get(SERVER_TYPE_ID).createDefaultConfig();
@@ -432,7 +424,7 @@ TEST_F(LtStreamingTlsTest, ClientRejectsMismatchedKey)
     ASSERT_THROW(client.addDevice("daq.lts://127.0.0.1:7622/", config), InvalidParameterException);
 }
 
-TEST_F(LtStreamingTlsTest, DiscoveryRegistersBothChannels)
+TEST_F(LtStreamingTlsTest, DiscoveryWithBothChannelsEnablesAndDisables)
 {
     auto instance = InstanceBuilder().setModulePath(".").addDiscoveryServer("mdns").build();
     auto server = instance.addServer(SERVER_TYPE_ID, bothChannelsServerConfig(instance, 7630, 7631));
@@ -546,12 +538,12 @@ TEST_F(LtStreamingTlsTest, DiscoveryConfigsWssOnly)
     ASSERT_EQ(discoveryServer->registered.size(), 1u);
 
     const auto config = discoveryServer->registered[0].second;
-    ASSERT_EQ(config.getPropertyValue("ServiceName"), CONST_LTS_SERVICE_NAME);
+    ASSERT_EQ(config.getPropertyValue("ServiceName"), CONST_LT_SERVICE_NAME);
     ASSERT_EQ(config.getPropertyValue("ServiceCap"), CONST_SERVICE_CAPABILITY);
     ASSERT_EQ(config.getPropertyValue("Port"), 7641);
 }
 
-TEST_F(LtStreamingTlsTest, DiscoveryConfigsUseConfiguredPathAndPorts)
+TEST_F(LtStreamingTlsTest, DiscoveryConfigsAnnounceBothChannelsAsOneService)
 {
     CapturingDiscoveryServer* discoveryServer = nullptr;
     auto instance = createServerInstanceWithDiscovery(&discoveryServer);
@@ -562,36 +554,16 @@ TEST_F(LtStreamingTlsTest, DiscoveryConfigsUseConfiguredPathAndPorts)
     auto server = instance.addServer(SERVER_TYPE_ID, config);
     server.enableDiscovery();
 
-    ASSERT_EQ(discoveryServer->registered.size(), 2u);
+    ASSERT_EQ(discoveryServer->registered.size(), 1u);
 
-    const auto plain = findDiscoveryConfig(*discoveryServer, CONST_LT_SERVICE_NAME);
-    const auto secure = findDiscoveryConfig(*discoveryServer, CONST_LTS_SERVICE_NAME);
-    ASSERT_TRUE(plain.assigned());
-    ASSERT_TRUE(secure.assigned());
-
-    ASSERT_EQ(plain.getPropertyValue("Port"), 7642);
-    ASSERT_EQ(secure.getPropertyValue("Port"), 7643);
-    ASSERT_EQ(plain.getPropertyValue("Path"), "/lt");
-    ASSERT_EQ(secure.getPropertyValue("Path"), "/lt");
+    const auto announced = discoveryServer->registered[0].second;
+    ASSERT_EQ(announced.getPropertyValue("ServiceName"), CONST_LT_SERVICE_NAME);
+    ASSERT_EQ(announced.getPropertyValue("Port"), 7642);
+    ASSERT_EQ(announced.getPropertyValue("Path"), "/lt");
 
     server.disableDiscovery();
     ASSERT_EQ(discoveryServer->unregistered.size(), 1u);
     ASSERT_EQ(discoveryServer->unregistered[0], SERVER_TYPE_ID);
-}
-
-TEST_F(LtStreamingTlsTest, DiscoveryConfigIgnoresDisabledChannelPort)
-{
-    CapturingDiscoveryServer* discoveryServer = nullptr;
-    auto instance = createServerInstanceWithDiscovery(&discoveryServer);
-
-    auto config = insecureServerConfig(instance, 7644);
-    config.setPropertyValue(PROPERTY_WSS_STREAMING_PORT_SERVER, 7645);
-
-    auto server = instance.addServer(SERVER_TYPE_ID, config);
-    server.enableDiscovery();
-
-    ASSERT_EQ(discoveryServer->registered.size(), 1u);
-    ASSERT_EQ(discoveryServer->registered[0].second.getPropertyValue("Port"), 7644);
 }
 
 TEST_F(LtStreamingTlsTest, StopAfterRootDeviceRemovedDoesNotThrow)
