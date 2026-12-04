@@ -35,6 +35,7 @@
 #include "websocket_streaming/constants.h"
 
 #include <websocket_streaming/common.h>
+#include <websocket_streaming/lt_transport_options.h>
 #include <websocket_streaming/metadata_to_descriptor.h>
 #include <websocket_streaming/ws_streaming.h>
 
@@ -62,6 +63,46 @@ bool isTlsRejection(bool isSecureChannel, const boost::system::error_code& ec)
         || ec == boost::asio::ssl::error::stream_truncated;
 }
 
+#ifndef LT_STREAMING_TLS_WITHOUT_SIGN
+
+void addCertificateProperties(const PropertyObjectPtr& defaultConfig)
+{
+    {
+        auto builder = BoolPropertyBuilder(PROPERTY_VERIFY_SERVER_CERT_CLIENT, DEFAULT_VERIFY_SERVER_CERT);
+        defaultConfig.addProperty(builder.build());
+    }
+
+    const auto verifyingServer = std::string("$") + PROPERTY_VERIFY_SERVER_CERT_CLIENT + " == 1";
+    const auto verifyingServerWithMtls =
+        "(" + verifyingServer + ") && ($" + PROPERTY_ENABLE_MTLS_CLIENT + " == 1)";
+
+    {
+        auto builder = BoolPropertyBuilder(PROPERTY_ENABLE_MTLS_CLIENT, DEFAULT_ENABLE_MTLS)
+                           .setVisible(EvalValue(verifyingServer));
+        defaultConfig.addProperty(builder.build());
+    }
+
+    {
+        auto builder = StringPropertyBuilder(PROPERTY_WSS_CERT_FILE_PATH_CLIENT, DEFAULT_WSS_CERT_FILE_PATH)
+                           .setVisible(EvalValue(verifyingServerWithMtls));
+        defaultConfig.addProperty(builder.build());
+    }
+
+    {
+        auto builder = StringPropertyBuilder(PROPERTY_WSS_KEY_FILE_PATH_CLIENT, DEFAULT_WSS_KEY_FILE_PATH)
+                           .setVisible(EvalValue(verifyingServerWithMtls));
+        defaultConfig.addProperty(builder.build());
+    }
+
+    {
+        auto builder = StringPropertyBuilder(PROPERTY_WSS_CA_CERT_FILE_PATH_CLIENT, DEFAULT_WSS_CA_CERT_FILE_PATH)
+                           .setVisible(EvalValue(verifyingServer));
+        defaultConfig.addProperty(builder.build());
+    }
+}
+
+#endif
+
 }
 
 #endif
@@ -74,6 +115,7 @@ StreamingTypePtr WsStreaming::createType()
         .setDescription("Streaming from devices using the WebSocket Streaming Protocol")
         .setDefaultConfig(createDefaultConfig())
         .setConnectionStringPrefix(CONST_LT_STREAMING_PREFIX)
+        .setAvailableTransportOptions(DefaultLtTransportOptions())
         .build();
 }
 
@@ -124,6 +166,20 @@ WsStreaming::WsStreaming(
 #endif
 
     const auto effectiveConfig = populateConfigFromDefault(config, isSecureChannel);
+
+    // A daq.lt:// connection runs over the transport option its config selects
+    if (!isSecureChannel && effectiveConfig.hasProperty(TransportOptionConfigProperty))
+    {
+        const StringPtr optionId = effectiveConfig.getPropertyValue(TransportOptionConfigProperty);
+        if (!DefaultLtTransportOptions().hasKey(optionId))
+            DAQ_THROW_EXCEPTION(NotFoundException, "The LT client has no transport option \"{}\"", optionId);
+
+        if (optionId != CONST_LT_TRANSPORT_WS)
+        {
+            isSecureChannel = true;
+            boost::replace_first(wsConnectionString, "ws://", "wss://");
+        }
+    }
 
 #if DAQMODULES_LT_STREAMING_ENABLE_TLS
 
@@ -316,7 +372,18 @@ PropertyObjectPtr WsStreaming::populateConfigFromDefault(const PropertyObjectPtr
 PropertyObjectPtr WsStreaming::createDefaultConfig()
 {
     auto obj = PropertyObject();
-    obj.addProperty(IntProperty(PROPERTY_WS_STREAMING_PORT_CLIENT, DEFAULT_WS_STREAMING_PORT));
+    obj.addProperty(StringPropertyBuilder(TransportOptionConfigProperty, CONST_LT_TRANSPORT_WS)
+                        .setSelectionValues(DefaultLtTransportOptions().getKeyList())
+                        .build());
+    obj.addProperty(IntPropertyBuilder(PROPERTY_WS_STREAMING_PORT_CLIENT, DEFAULT_WS_STREAMING_PORT)
+                        .setMinValue(1)
+                        .setMaxValue(65535)
+                        .build());
+
+#if DAQMODULES_LT_STREAMING_ENABLE_TLS && !defined(LT_STREAMING_TLS_WITHOUT_SIGN)
+    addCertificateProperties(obj);
+#endif
+
     return obj;
 }
 
@@ -337,38 +404,7 @@ PropertyObjectPtr WsStreaming::createDefaultSecureConfig()
     }
 
 #ifndef LT_STREAMING_TLS_WITHOUT_SIGN
-    {
-        auto builder = BoolPropertyBuilder(PROPERTY_VERIFY_SERVER_CERT_CLIENT, DEFAULT_VERIFY_SERVER_CERT);
-        defaultConfig.addProperty(builder.build());
-    }
-
-    const auto verifyingServer = std::string("$") + PROPERTY_VERIFY_SERVER_CERT_CLIENT + " == 1";
-    const auto verifyingServerWithMtls =
-        "(" + verifyingServer + ") && ($" + PROPERTY_ENABLE_MTLS_CLIENT + " == 1)";
-
-    {
-        auto builder = BoolPropertyBuilder(PROPERTY_ENABLE_MTLS_CLIENT, DEFAULT_ENABLE_MTLS)
-                           .setVisible(EvalValue(verifyingServer));
-        defaultConfig.addProperty(builder.build());
-    }
-
-    {
-        auto builder = StringPropertyBuilder(PROPERTY_WSS_CERT_FILE_PATH_CLIENT, DEFAULT_WSS_CERT_FILE_PATH)
-                           .setVisible(EvalValue(verifyingServerWithMtls));
-        defaultConfig.addProperty(builder.build());
-    }
-
-    {
-        auto builder = StringPropertyBuilder(PROPERTY_WSS_KEY_FILE_PATH_CLIENT, DEFAULT_WSS_KEY_FILE_PATH)
-                           .setVisible(EvalValue(verifyingServerWithMtls));
-        defaultConfig.addProperty(builder.build());
-    }
-
-    {
-        auto builder = StringPropertyBuilder(PROPERTY_WSS_CA_CERT_FILE_PATH_CLIENT, DEFAULT_WSS_CA_CERT_FILE_PATH)
-                           .setVisible(EvalValue(verifyingServer));
-        defaultConfig.addProperty(builder.build());
-    }
+    addCertificateProperties(defaultConfig);
 #endif
 
     return defaultConfig;

@@ -41,6 +41,7 @@ constexpr const char* CLIENT_CERT = "secrets/client.crt";
 #endif
 
 constexpr const char* SERVER_TYPE_ID = "OpenDAQLTStreaming";
+constexpr const char* DEVICE_TYPE_ID = "OpenDAQLTStreaming";
 constexpr const char* SECURE_DEVICE_TYPE_ID = "OpenDAQLTStreamingSecure";
 constexpr const char* SIGNAL_NAME = "ByteStep";
 
@@ -207,6 +208,20 @@ protected:
         return cfg;
     }
 
+    // Selects the TLS channel on the daq.lt:// device type. The port is set as well: an option set on the type config
+    // does not move the port, and the port the config carries is the one the connection uses.
+    PropertyObjectPtr wssDeviceConfig(const InstancePtr& instance, int port)
+    {
+        auto cfg = instance.getAvailableDeviceTypes().get(DEVICE_TYPE_ID).createDefaultConfig();
+        cfg.setPropertyValue(TransportOptionConfigProperty, CONST_LT_TRANSPORT_WSS);
+        cfg.setPropertyValue(PortConfigProperty, port);
+#ifndef LT_STREAMING_TLS_WITHOUT_SIGN
+        cfg.setPropertyValue(PROPERTY_ENABLE_MTLS_CLIENT, False);
+        cfg.setPropertyValue(PROPERTY_WSS_CA_CERT_FILE_PATH_CLIENT, CA_CERT);
+#endif
+        return cfg;
+    }
+
     static ListPtr<IConnectedClientInfo> connectedClients(const InstancePtr& serverInstance)
     {
         return serverInstance.getRootDevice().getInfo().getConnectedClientsInfo();
@@ -363,6 +378,16 @@ TEST_F(LtStreamingTlsTest, BothChannelsInsecureClient)
 
     auto client = createClientInstance();
     auto device = client.addDevice("daq.lt://127.0.0.1:7617/");
+    runStreamingExchange(server, device);
+}
+
+TEST_F(LtStreamingTlsTest, WssSelectedByTransportOptionStreams)
+{
+    auto server = createServerInstanceWithDevice();
+    server.addServer(SERVER_TYPE_ID, secureServerConfig(server, 7660, /*mtls*/ false));
+
+    auto client = createClientInstance();
+    auto device = client.addDevice("daq.lt://127.0.0.1:7660/", wssDeviceConfig(client, 7660));
     runStreamingExchange(server, device);
 }
 

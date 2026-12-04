@@ -315,17 +315,71 @@ TEST_F(WebsocketStreamingClientModuleTest, InsecureStreamingCompletesNullConfig)
     ASSERT_THROW(reinterpret_cast<WsStreaming*>(streaming.getObject())->connect(), NotFoundException);
 }
 
-TEST_F(WebsocketStreamingClientModuleTest, DefaultInsecureStreamingConfig)
+TEST_F(WebsocketStreamingClientModuleTest, DefaultStreamingConfig)
 {
     auto module = CreateModule();
-    auto config = module.getAvailableStreamingTypes().get("OpenDAQLTStreaming").createDefaultConfig();
+    const auto type = module.getAvailableStreamingTypes().get("OpenDAQLTStreaming");
+    auto config = type.createDefaultConfig();
     ASSERT_TRUE(config.assigned());
 
-    ASSERT_EQ(config.getAllProperties().getCount(), 1u);
+#if DAQMODULES_LT_STREAMING_ENABLE_TLS && !defined(LT_STREAMING_TLS_WITHOUT_SIGN)
+    ASSERT_EQ(config.getAllProperties().getCount(), 7u);
+#else
+    ASSERT_EQ(config.getAllProperties().getCount(), 2u);
+#endif
 
-    ASSERT_TRUE(config.hasProperty(PROPERTY_WS_STREAMING_PORT_CLIENT));
-    ASSERT_EQ(config.getProperty(PROPERTY_WS_STREAMING_PORT_CLIENT).getValueType(), CoreType::ctInt);
+    const auto option = config.getProperty(TransportOptionConfigProperty);
+    ASSERT_EQ(option.getValueType(), CoreType::ctString);
+    ASSERT_EQ(config.getPropertyValue(TransportOptionConfigProperty), CONST_LT_TRANSPORT_WS);
+
+    const ListPtr<IString> selectable = option.getSelectionValues();
+    const auto optionIds = type.getAvailableTransportOptions().getKeyList();
+    ASSERT_EQ(selectable.getCount(), optionIds.getCount());
+    for (SizeT i = 0; i < optionIds.getCount(); ++i)
+        ASSERT_EQ(selectable[i], optionIds[i]);
+
+    const auto port = config.getProperty(PROPERTY_WS_STREAMING_PORT_CLIENT);
+    ASSERT_EQ(port.getValueType(), CoreType::ctInt);
     ASSERT_EQ(config.getPropertyValue(PROPERTY_WS_STREAMING_PORT_CLIENT), DEFAULT_WS_STREAMING_PORT);
+    ASSERT_EQ(port.getMinValue(), 1);
+    ASSERT_EQ(port.getMaxValue(), 65535);
+}
+
+TEST_F(WebsocketStreamingClientModuleTest, TypesListTransportOptions)
+{
+    // Ports and security modes are checked once, on the server type: all the types list the same options
+#if DAQMODULES_LT_STREAMING_ENABLE_TLS && defined(LT_STREAMING_TLS_WITHOUT_SIGN)
+    const std::vector<std::string> expected{CONST_LT_TRANSPORT_WS, CONST_LT_TRANSPORT_WSS};
+#elif DAQMODULES_LT_STREAMING_ENABLE_TLS
+    const std::vector<std::string> expected{CONST_LT_TRANSPORT_WS, CONST_LT_TRANSPORT_WSS, CONST_LT_TRANSPORT_WSS_MTLS};
+#else
+    const std::vector<std::string> expected{CONST_LT_TRANSPORT_WS};
+#endif
+
+    const auto module = CreateModule();
+    const auto checkIds = [&expected](const auto& type)
+    {
+        std::vector<std::string> ids;
+        for (const auto& id : type.getAvailableTransportOptions().getKeyList())
+            ids.push_back(id.toStdString());
+        ASSERT_EQ(ids, expected) << type.getId();
+    };
+
+    checkIds(module.getAvailableDeviceTypes().get("OpenDAQLTStreaming"));
+    checkIds(module.getAvailableDeviceTypes().get("OpenDAQLTStreamingOld"));
+    checkIds(module.getAvailableStreamingTypes().get("OpenDAQLTStreaming"));
+}
+
+TEST_F(WebsocketStreamingClientModuleTest, UnknownTransportOptionIsRejected)
+{
+    // Built by hand: the default config allows only the listed options
+    auto config = PropertyObject();
+    config.addProperty(StringProperty(TransportOptionConfigProperty, "unknown"));
+
+    auto module = CreateModule();
+    ASSERT_THROW_MSG(module.createStreaming("daq.lt://127.0.0.1:1/", config),
+                     NotFoundException,
+                     "The LT client has no transport option \"unknown\"");
 }
 
 TEST_F(WebsocketStreamingClientModuleTest, PopulateDiscoveredDeviceLtService)
