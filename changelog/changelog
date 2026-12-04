@@ -1,5 +1,7 @@
 ## Features
 
+- [#40](https://github.com/openDAQ/LTStreamingModulesModern/pull/40) Select the TLS channel through the `wss` transport option of the one LT protocol (openDAQ #1391), as the native modules do; the separate `OpenDAQLTStreamingSecure` protocol, `daq.lts://` and the `_streaming-lts` mDNS service are removed, and for now the client does not verify the server and there is no mutual TLS (`LT_STREAMING_TLS_WITHOUT_SIGN`).
+
 ## Bug fixes
 
 - [#44](https://github.com/openDAQ/LTStreamingModulesModern/pull/44) Publish the hidden status signals that a value signal names in `relatedSignals`, and read them through its subscription, fixing the missing statuses of the T100 and the digiBOX.
