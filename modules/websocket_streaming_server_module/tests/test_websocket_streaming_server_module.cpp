@@ -376,6 +376,54 @@ TEST_F(WsStreamingServerModuleTest, GetAvailableComponentTypes)
     ASSERT_EQ(serverTypes.get("OpenDAQLTStreaming").getId(), "OpenDAQLTStreaming");
 }
 
+TEST_F(WsStreamingServerModuleTest, ServerTypeListsTransportOptions)
+{
+    const auto module = CreateModule();
+    const auto options = module.getAvailableServerTypes().get("OpenDAQLTStreaming").getAvailableTransportOptions();
+
+    std::vector<std::string> ids;
+    for (const auto& id : options.getKeyList())
+        ids.push_back(id.toStdString());
+#if DAQMODULES_LT_STREAMING_ENABLE_TLS
+    ASSERT_EQ(ids, (std::vector<std::string>{CONST_LT_TRANSPORT_WS, CONST_LT_TRANSPORT_WSS, CONST_LT_TRANSPORT_WSS_MTLS}));
+#else
+    ASSERT_EQ(ids, std::vector<std::string>{CONST_LT_TRANSPORT_WS});
+#endif
+
+    const TransportOptionPtr ws = options.get(CONST_LT_TRANSPORT_WS);
+    ASSERT_EQ(ws.getPort(), DEFAULT_WS_STREAMING_PORT);
+    ASSERT_EQ(ws.getSecurityMode(), SecurityMode::None);
+    ASSERT_FALSE(ws.getCertificateRequired());
+
+#if DAQMODULES_LT_STREAMING_ENABLE_TLS
+    const TransportOptionPtr wss = options.get(CONST_LT_TRANSPORT_WSS);
+    ASSERT_EQ(wss.getPort(), DEFAULT_WSS_STREAMING_PORT);
+    ASSERT_EQ(wss.getSecurityMode(), SecurityMode::Encrypted);
+    ASSERT_FALSE(wss.getCertificateRequired());
+
+    const TransportOptionPtr mtls = options.get(CONST_LT_TRANSPORT_WSS_MTLS);
+    ASSERT_EQ(mtls.getPort(), DEFAULT_WSS_STREAMING_PORT);
+    ASSERT_EQ(mtls.getSecurityMode(), SecurityMode::Encrypted);
+    ASSERT_TRUE(mtls.getCertificateRequired());
+#endif
+}
+
+TEST_F(WsStreamingServerModuleTest, CreatedServerHasTheTypeOfTheModule)
+{
+    const auto instance = Instance();
+    auto module = CreateModule(instance.getContext());
+    auto server = module.createServer("OpenDAQLTStreaming", instance.getRootDevice(), CreateWsOnlyConfig(module, 7659));
+
+    const auto expected = module.getAvailableServerTypes().get("OpenDAQLTStreaming").getAvailableTransportOptions();
+    const auto type = server.getServerType();
+    ASSERT_EQ(type.getId(), "OpenDAQLTStreaming");
+    ASSERT_EQ(type.getAvailableTransportOptions().getCount(), expected.getCount());
+    for (const auto& id : expected.getKeyList())
+        ASSERT_TRUE(type.getAvailableTransportOptions().hasKey(id)) << id;
+
+    server.stop();
+}
+
 TEST_F(WsStreamingServerModuleTest, ServerConfig)
 {
     auto config = CreateServerConfig();

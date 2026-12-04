@@ -37,6 +37,7 @@
 
 #include <websocket_streaming/constants.h>
 #include <websocket_streaming/descriptor_to_metadata.h>
+#include <websocket_streaming/lt_transport_options.h>
 #include <websocket_streaming/ws_streaming_listener.h>
 #include <websocket_streaming/ws_streaming_server.h>
 
@@ -54,11 +55,14 @@ PropertyObjectPtr WsStreamingServer::createDefaultConfig(const ContextPtr& conte
 
 ServerTypePtr WsStreamingServer::createType(const ContextPtr& context)
 {
-    return ServerType(
-        ID,
-        "openDAQ LT Streaming server",
-        "Publishes device signals as a flat list and streams data over WebSocketTcp protocol",
-        WsStreamingServer::createDefaultConfig(context));
+    return ServerTypeBuilder()
+        .setId(ID)
+        .setName("openDAQ LT Streaming server")
+        .setDescription("Publishes device signals as a flat list and streams data over WebSocketTcp protocol")
+        .setDefaultConfig(WsStreamingServer::createDefaultConfig(context))
+        .setAvailableTransportOptions(DefaultLtTransportOptions())
+        .build()
+        .asPtr<IServerType>();
 }
 
 void WsStreamingServer::populateDefaultConfigFromProvider(const ContextPtr& context, const PropertyObjectPtr& config)
@@ -186,7 +190,7 @@ WsStreamingServer::WsStreamingServer(
         const DevicePtr& rootDevice,
         const PropertyObjectPtr& config,
         const ContextPtr& context)
-    : Server{ID, config, rootDevice, context}
+    : Server{createType(context), config, rootDevice, context}
     , _rootDevice{rootDevice}
     , loggerComponent{context.getLogger().getOrAddComponent("StreamingLTServer")}
     , _ioc{1}

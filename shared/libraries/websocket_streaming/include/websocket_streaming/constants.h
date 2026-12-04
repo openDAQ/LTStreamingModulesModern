@@ -15,6 +15,10 @@ static constexpr const char* CONST_LTS_STREAMING_PREFIX = "daq.lts";
 
 static constexpr const char* CONST_SERVICE_CAPABILITY = "LT";
 
+static constexpr const char* CONST_LT_TRANSPORT_WS = "ws";
+static constexpr const char* CONST_LT_TRANSPORT_WSS = "wss";
+static constexpr const char* CONST_LT_TRANSPORT_WSS_MTLS = "wss-mtls";
+
 static constexpr const char* CONST_LT_STREAMING_ID = "OpenDAQLTStreaming";
 static constexpr const char* CONST_LTS_STREAMING_ID = "OpenDAQLTStreamingSecure";
 static constexpr const char* CONST_LT_STREAMING_SERVER_ID = "OpenDAQLTStreaming";
