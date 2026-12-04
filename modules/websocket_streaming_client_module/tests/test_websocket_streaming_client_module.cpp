@@ -114,14 +114,7 @@ TEST_F(WebsocketStreamingClientModuleTest, GetAvailableComponentTypes)
     ASSERT_EQ(deviceTypes.get("OpenDAQLTStreaming").getId(), "OpenDAQLTStreaming");
     ASSERT_TRUE(deviceTypes.hasKey("OpenDAQLTStreamingOld"));
     ASSERT_EQ(deviceTypes.get("OpenDAQLTStreamingOld").getId(), "OpenDAQLTStreamingOld");
-#if DAQMODULES_LT_STREAMING_ENABLE_TLS
-    ASSERT_EQ(deviceTypes.getCount(), 3u);
-    ASSERT_TRUE(deviceTypes.hasKey("OpenDAQLTStreamingSecure"));
-    ASSERT_EQ(deviceTypes.get("OpenDAQLTStreamingSecure").getId(), "OpenDAQLTStreamingSecure");
-#else
     ASSERT_EQ(deviceTypes.getCount(), 2u);
-    ASSERT_FALSE(deviceTypes.hasKey("OpenDAQLTStreamingSecure"));
-#endif
 
     DictPtr<IString, IServerType> serverTypes;
     ASSERT_NO_THROW(serverTypes = module.getAvailableServerTypes());
@@ -137,14 +130,7 @@ TEST_F(WebsocketStreamingClientModuleTest, GetAvailableStreamingTypes)
 
     ASSERT_TRUE(streamingTypes.hasKey("OpenDAQLTStreaming"));
     ASSERT_EQ(streamingTypes.get("OpenDAQLTStreaming").getId(), "OpenDAQLTStreaming");
-#if DAQMODULES_LT_STREAMING_ENABLE_TLS
-    ASSERT_EQ(streamingTypes.getCount(), 2u);
-    ASSERT_TRUE(streamingTypes.hasKey("OpenDAQLTStreamingSecure"));
-    ASSERT_EQ(streamingTypes.get("OpenDAQLTStreamingSecure").getId(), "OpenDAQLTStreamingSecure");
-#else
     ASSERT_EQ(streamingTypes.getCount(), 1u);
-    ASSERT_FALSE(streamingTypes.hasKey("OpenDAQLTStreamingSecure"));
-#endif
 }
 
 TEST_F(WebsocketStreamingClientModuleTest, CreateFunctionBlockIdNull)
@@ -188,13 +174,6 @@ TEST_F(WebsocketStreamingClientModuleTest, FormConnectionStringNoPortNoConfig0)
     ASSERT_EQ(result, expected);
 }
 
-TEST_F(WebsocketStreamingClientModuleTest, FormConnectionStringNoPortNoConfig1)
-{
-    const auto result = formConnectionString("daq.lts://host", nullptr);
-    const auto expected = std::string("daq.lts://host");
-    ASSERT_EQ(result, expected);
-}
-
 TEST_F(WebsocketStreamingClientModuleTest, FormConnectionStringTakesPortFromConfig)
 {
     auto config = PropertyObject();
@@ -203,13 +182,6 @@ TEST_F(WebsocketStreamingClientModuleTest, FormConnectionStringTakesPortFromConf
     ConnectionParameters params;
     formConnectionString("daq.lt://host", config, &params);
     ASSERT_EQ(params.port, 7414);
-
-    auto secureConfig = PropertyObject();
-    secureConfig.addProperty(IntProperty(PROPERTY_WSS_STREAMING_PORT_CLIENT, 7415));
-
-    ConnectionParameters secureParams;
-    formConnectionString("daq.lts://host", secureConfig, &secureParams);
-    ASSERT_EQ(secureParams.port, 7415);
 }
 
 TEST_F(WebsocketStreamingClientModuleTest, FormConnectionStringNormalizesOldStylePrefixes)
@@ -261,25 +233,13 @@ TEST_F(WebsocketStreamingClientModuleTest, FormConnectionStringThrowsOnUnparsabl
     ASSERT_THROW(formConnectionString("", nullptr), InvalidParameterException);
 }
 
-TEST_F(WebsocketStreamingClientModuleTest, IsSecureConnection)
-{
-    ASSERT_TRUE(isSecureConnection("daq.lts://h"));
-    ASSERT_FALSE(isSecureConnection("daq.lt://h"));
-    ASSERT_FALSE(isSecureConnection("daq.ws://h"));
-    ASSERT_FALSE(isSecureConnection("daq.wss://h"));
-}
-
 TEST_F(WebsocketStreamingClientModuleTest, AcceptsAllPrefixes)
 {
     auto module = CreateModule();
 
     ASSERT_TRUE(acceptsConnectionParameters(module, "daq.lt://h", nullptr));
     ASSERT_TRUE(acceptsConnectionParameters(module, "daq.ws://h", nullptr));
-#if DAQMODULES_LT_STREAMING_ENABLE_TLS
-    ASSERT_TRUE(acceptsConnectionParameters(module, "daq.lts://h", nullptr));
-#else
     ASSERT_FALSE(acceptsConnectionParameters(module, "daq.lts://h", nullptr));
-#endif
 }
 
 TEST_F(WebsocketStreamingClientModuleTest, RejectsForeignPrefixes)
@@ -300,11 +260,7 @@ TEST_F(WebsocketStreamingClientModuleTest, AcceptsStreamingRejectsEmpty)
     ASSERT_FALSE(acceptsStreamingConnectionParameters(module, "", nullptr));
     ASSERT_FALSE(acceptsStreamingConnectionParameters(module, nullptr, nullptr));
     ASSERT_TRUE(acceptsStreamingConnectionParameters(module, "daq.lt://h", nullptr));
-#if DAQMODULES_LT_STREAMING_ENABLE_TLS
-    ASSERT_TRUE(acceptsStreamingConnectionParameters(module, "daq.lts://h", nullptr));
-#else
     ASSERT_FALSE(acceptsStreamingConnectionParameters(module, "daq.lts://h", nullptr));
-#endif
 }
 
 TEST_F(WebsocketStreamingClientModuleTest, InsecureStreamingCompletesNullConfig)
@@ -410,7 +366,7 @@ TEST_F(WebsocketStreamingClientModuleTest, PopulateDiscoveredDeviceLegacyWsServi
     ASSERT_EQ(info.getDeviceType().getId(), CONST_LT_STREAMING_ID);
 }
 
-TEST_F(WebsocketStreamingClientModuleTest, CompleteServerCapabilityDefaultPortPerScheme)
+TEST_F(WebsocketStreamingClientModuleTest, CompleteServerCapabilityDefaultPort)
 {
     auto module = CreateModule();
 
@@ -418,13 +374,21 @@ TEST_F(WebsocketStreamingClientModuleTest, CompleteServerCapabilityDefaultPortPe
     target.setPrefix(CONST_LT_STREAMING_PREFIX);
     ASSERT_TRUE(completeServerCapability(module, makeSourceCapability(), target));
     ASSERT_EQ(target.getPort(), DEFAULT_WS_STREAMING_PORT);
+}
 
-#if DAQMODULES_LT_STREAMING_ENABLE_TLS
-    auto secureTarget = ServerCapability(CONST_LTS_STREAMING_ID, CONST_LTS_STREAMING_ID, ProtocolType::Streaming);
-    secureTarget.setPrefix(CONST_LTS_STREAMING_PREFIX);
-    ASSERT_TRUE(completeServerCapability(module, makeSourceCapability(), secureTarget));
-    ASSERT_EQ(secureTarget.getPort(), DEFAULT_WSS_STREAMING_PORT);
-#endif
+TEST_F(WebsocketStreamingClientModuleTest, CompleteServerCapabilityBuildsString)
+{
+    auto module = CreateModule();
+
+    auto target = ServerCapability(CONST_LT_STREAMING_ID, CONST_LT_STREAMING_ID, ProtocolType::Streaming);
+    target.setPrefix(CONST_LT_STREAMING_PREFIX);
+    target.setPort(7435);
+
+    ASSERT_TRUE(completeServerCapability(module, makeSourceCapability("192.168.1.10", "daq.opcua"), target));
+
+    ASSERT_EQ(target.getConnectionString(), "daq.lt://192.168.1.10:7435");
+    ASSERT_EQ(target.getAddresses().getCount(), 1u);
+    ASSERT_EQ(target.getAddresses()[0], "192.168.1.10");
 }
 
 TEST_F(WebsocketStreamingClientModuleTest, PopulateDiscoveredDeviceUnknownServiceThrows)
@@ -469,36 +433,23 @@ TEST_F(WebsocketStreamingClientModuleTest, PopulateDiscoveredDeviceDefaultsPath)
     ASSERT_EQ(cap.getConnectionStrings()[0], "daq.lt://192.168.1.10:7425/");
 }
 
-TEST_F(WebsocketStreamingClientModuleTest, CreateUrlConnectionStringSecure)
+TEST_F(WebsocketStreamingClientModuleTest, CreateUrlConnectionString)
 {
-    ASSERT_EQ(createUrlConnectionString(true, "192.168.1.10", 7435, "/"), "daq.lts://192.168.1.10:7435/");
-    ASSERT_EQ(createUrlConnectionString(false, "192.168.1.10", 7425, "/"), "daq.lt://192.168.1.10:7425/");
-    ASSERT_EQ(createUrlConnectionString(true, "192.168.1.10", 7435, ""), "daq.lts://192.168.1.10:7435");
+    ASSERT_EQ(createUrlConnectionString("192.168.1.10", 7425, "/"), "daq.lt://192.168.1.10:7425/");
+    ASSERT_EQ(createUrlConnectionString("192.168.1.10", 7425, ""), "daq.lt://192.168.1.10:7425");
 }
 
 TEST_F(WebsocketStreamingClientModuleTest, CreateUrlConnectionStringIpv6)
 {
-    ASSERT_EQ(createUrlConnectionString(false, "[::1]", 7425, "/"), "daq.lt://[::1]:7425/");
-    ASSERT_EQ(createUrlConnectionString(true, "[::1]", 7435, "/"), "daq.lts://[::1]:7435/");
+    ASSERT_EQ(createUrlConnectionString("[::1]", 7425, "/"), "daq.lt://[::1]:7425/");
 }
 
-TEST_F(WebsocketStreamingClientModuleTest, CompleteServerCapabilityAcceptsBothIds)
+TEST_F(WebsocketStreamingClientModuleTest, CompleteServerCapabilityAcceptsOnlyLtId)
 {
     auto module = CreateModule();
 
-    {
-        auto target = ServerCapability(CONST_LT_STREAMING_ID, CONST_LT_STREAMING_ID, ProtocolType::Streaming);
-        ASSERT_TRUE(completeServerCapability(module, makeSourceCapability(), target));
-    }
-
-    {
-        auto target = ServerCapability(CONST_LTS_STREAMING_ID, CONST_LTS_STREAMING_ID, ProtocolType::Streaming);
-#if DAQMODULES_LT_STREAMING_ENABLE_TLS
-        ASSERT_TRUE(completeServerCapability(module, makeSourceCapability(), target));
-#else
-        ASSERT_FALSE(completeServerCapability(module, makeSourceCapability(), target));
-#endif
-    }
+    auto target = ServerCapability(CONST_LT_STREAMING_ID, CONST_LT_STREAMING_ID, ProtocolType::Streaming);
+    ASSERT_TRUE(completeServerCapability(module, makeSourceCapability(), target));
 
     auto foreign = ServerCapability("OpenDAQOPCUA", "OpenDAQOPCUA", ProtocolType::Configuration);
     ASSERT_FALSE(completeServerCapability(module, makeSourceCapability(), foreign));
@@ -511,10 +462,4 @@ TEST_F(WebsocketStreamingClientModuleTest, ConstantsMatchPublicIds)
 
     const auto deviceTypes = CreateModule().getAvailableDeviceTypes();
     ASSERT_EQ(deviceTypes.get(CONST_LT_STREAMING_ID).getConnectionStringPrefix(), CONST_LT_STREAMING_PREFIX);
-
-#if DAQMODULES_LT_STREAMING_ENABLE_TLS
-    ASSERT_EQ(WsStreaming::createSecureType().getId(), CONST_LTS_STREAMING_ID);
-    ASSERT_EQ(WsStreaming::createSecureType().getConnectionStringPrefix(), CONST_LTS_STREAMING_PREFIX);
-    ASSERT_EQ(deviceTypes.get(CONST_LTS_STREAMING_ID).getConnectionStringPrefix(), CONST_LTS_STREAMING_PREFIX);
-#endif
 }
