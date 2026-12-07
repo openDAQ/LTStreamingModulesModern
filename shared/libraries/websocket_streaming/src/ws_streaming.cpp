@@ -35,6 +35,7 @@
 #include "websocket_streaming/constants.h"
 
 #include <websocket_streaming/common.h>
+#include <websocket_streaming/lt_transport_options.h>
 #include <websocket_streaming/metadata_to_descriptor.h>
 #include <websocket_streaming/ws_streaming.h>
 
@@ -74,23 +75,9 @@ StreamingTypePtr WsStreaming::createType()
         .setDescription("Streaming from devices using the WebSocket Streaming Protocol")
         .setDefaultConfig(createDefaultConfig())
         .setConnectionStringPrefix(CONST_LT_STREAMING_PREFIX)
+        .setAvailableTransportOptions(DefaultLtTransportOptions())
         .build();
 }
-
-#if DAQMODULES_LT_STREAMING_ENABLE_TLS
-
-StreamingTypePtr WsStreaming::createSecureType()
-{
-    return StreamingTypeBuilder()
-    .setId(CONST_LTS_STREAMING_ID)
-        .setName("openDAQ WebSocket Streaming")
-        .setDescription("Streaming from devices using the WebSocket Streaming Protocol and TLS encryption")
-        .setDefaultConfig(createDefaultSecureConfig())
-        .setConnectionStringPrefix(CONST_LTS_STREAMING_PREFIX)
-        .build();
-}
-
-#endif
 
 WsStreaming::WsStreaming(
         const StringPtr& connectionString,
@@ -105,25 +92,22 @@ WsStreaming::WsStreaming(
 
     // The ws-streaming library wants a URL like ws://1.2.3.4:7418/foo.
     // So we simply need to replace the daq.lt:// prefix with ws://
-    // and daq.lts:// with wss:// for secure channel
     wsConnectionString = connectionString.toStdString();
     boost::replace_all(wsConnectionString, "daq.lt://", "ws://");
     boost::replace_all(wsConnectionString, "daq.ws://", "ws://");
-    boost::replace_all(wsConnectionString, "daq.lts://", "wss://");
-    boost::replace_all(wsConnectionString, "daq.wss://", "wss://");
-    isSecureChannel = wsConnectionString.find("wss://") != std::string::npos;
 
-#if !DAQMODULES_LT_STREAMING_ENABLE_TLS
-    if (isSecureChannel)
+    const auto effectiveConfig = populateConfigFromDefault(config);
+
+    // The connection runs over the transport option its config selects
+    const StringPtr optionId = effectiveConfig.getPropertyValue(TransportOptionConfigProperty);
+    if (!DefaultLtTransportOptions().hasKey(optionId))
+        DAQ_THROW_EXCEPTION(NotFoundException, "The LT client has no transport option \"{}\"", optionId);
+
+    if (optionId != CONST_LT_TRANSPORT_WS)
     {
-        DAQ_THROW_EXCEPTION(InvalidParameterException,
-            "Cannot connect to {}: this module was built without TLS support",
-            connectionString.toStdString());
+        isSecureChannel = true;
+        boost::replace_first(wsConnectionString, "ws://", "wss://");
     }
-
-#endif
-
-    const auto effectiveConfig = populateConfigFromDefault(config, isSecureChannel);
 
 #if DAQMODULES_LT_STREAMING_ENABLE_TLS
 
@@ -131,55 +115,17 @@ WsStreaming::WsStreaming(
     {
         LOG_I("Secure channel requested, enabling TLS");
 
-        if (effectiveConfig.getPropertyValue(PROPERTY_VERIFY_SERVER_CERT_CLIENT).asPtr<IBoolean>() == False)
-        {
-            LOG_W("Server certificate verification is disabled: the connection is encrypted, but the server "
-                  "is not authenticated. Your connection is vulnerable to man-in-the-middle attacks.");
+        // The client has no certificate settings: it accepts any server certificate and presents none
+        LOG_W("Server certificate verification is disabled: the connection is encrypted, but the server "
+              "is not authenticated. Your connection is vulnerable to man-in-the-middle attacks.");
 
-            try
-            {
-                wsClient.enable_tls_without_verification();
-            }
-            catch (const std::exception& e)
-            {
-                DAQ_THROW_EXCEPTION(InvalidParameterException, "Cannot enable TLS: {}", e.what());
-            }
+        try
+        {
+            wsClient.enable_tls_without_verification();
         }
-        else
+        catch (const std::exception& e)
         {
-            std::string certFilePath;
-            std::string keyFilePath;
-            std::string caCertFilePath;
-            if (effectiveConfig.getPropertyValue(PROPERTY_ENABLE_MTLS_CLIENT).asPtr<IBoolean>() == True)
-            {
-                certFilePath = effectiveConfig.getPropertyValue(PROPERTY_WSS_CERT_FILE_PATH_CLIENT).asPtr<IString>().toStdString();
-                keyFilePath = effectiveConfig.getPropertyValue(PROPERTY_WSS_KEY_FILE_PATH_CLIENT).asPtr<IString>().toStdString();
-
-                if (certFilePath.empty() || keyFilePath.empty())
-                    DAQ_THROW_EXCEPTION(InvalidParameterException, "TLS certificate or key file path is not configured");
-
-                LOG_I("mTLS enabled, using cert file: \'{}\' and key file: \'{}\'", certFilePath, keyFilePath);
-            }
-            else
-            {
-                LOG_I("mTLS disabled");
-            }
-
-            caCertFilePath = effectiveConfig.getPropertyValue(PROPERTY_WSS_CA_CERT_FILE_PATH_CLIENT).asPtr<IString>().toStdString();
-            if (caCertFilePath.empty())
-                DAQ_THROW_EXCEPTION(InvalidParameterException, "TLS CA certificate file path is not configured");
-
-            LOG_I("Using CA certificate file: \'{}\'", caCertFilePath);
-            LOG_I("Trying to load TLS secrets...");
-
-            try
-            {
-                wsClient.enable_tls(caCertFilePath, certFilePath, keyFilePath);
-            }
-            catch (const std::exception& e)
-            {
-                DAQ_THROW_EXCEPTION(InvalidParameterException, "Cannot load the TLS secrets: {}", e.what());
-            }
+            DAQ_THROW_EXCEPTION(InvalidParameterException, "Cannot enable TLS: {}", e.what());
         }
     }
 
@@ -209,12 +155,13 @@ void WsStreaming::connect()
 #if DAQMODULES_LT_STREAMING_ENABLE_TLS
 
         // A failure raised by the TLS layer means the peer was reached but not trusted.
-        // That is an authentication problem.
+        // That is an authentication problem. The client trusts any server and sends no certificate,
+        // so the likely cause is a server which asks for a client certificate.
         if (ec.category() == boost::asio::error::get_ssl_category())
         {
             DAQ_THROW_EXCEPTION(AuthenticationFailedException,
-                "TLS handshake with {} failed: {}. Check the server certificate and the configured "
-                "CA certificate, and the client certificate if mutual TLS is enabled",
+                "TLS handshake with {} failed: {}. The server may require a client certificate, "
+                "which this client does not send",
                 connectionString.toStdString(), ec.message());
         }
 
@@ -222,7 +169,8 @@ void WsStreaming::connect()
         {
             DAQ_THROW_EXCEPTION(AuthenticationFailedException,
                 "Failed to connect to {}: the peer closed the TLS connection during or right after "
-                "the handshake ({}). This usually means the server rejected the client certificate",
+                "the handshake ({}). This usually means the server requires a client certificate, "
+                "which this client does not send",
                 connectionString.toStdString(), ec.message());
         }
 
@@ -272,14 +220,9 @@ WsStreaming::~WsStreaming()
     disconnect();
 }
 
-PropertyObjectPtr WsStreaming::populateConfigFromDefault(const PropertyObjectPtr& config, bool secure)
+PropertyObjectPtr WsStreaming::populateConfigFromDefault(const PropertyObjectPtr& config)
 {
-#if DAQMODULES_LT_STREAMING_ENABLE_TLS
-    const auto defaultConfig = secure ? createDefaultSecureConfig() : createDefaultConfig();
-#else
-    (void) secure;
     const auto defaultConfig = createDefaultConfig();
-#endif
 
     if (!config.assigned())
         return defaultConfig;
@@ -299,63 +242,16 @@ PropertyObjectPtr WsStreaming::populateConfigFromDefault(const PropertyObjectPtr
 PropertyObjectPtr WsStreaming::createDefaultConfig()
 {
     auto obj = PropertyObject();
-    obj.addProperty(IntProperty(PROPERTY_WS_STREAMING_PORT_CLIENT, DEFAULT_WS_STREAMING_PORT));
+    obj.addProperty(StringPropertyBuilder(TransportOptionConfigProperty, CONST_LT_TRANSPORT_WS)
+                        .setSelectionValues(DefaultLtTransportOptions().getKeyList())
+                        .build());
+    obj.addProperty(IntPropertyBuilder(PROPERTY_WS_STREAMING_PORT_CLIENT, DEFAULT_WS_STREAMING_PORT)
+                        .setMinValue(1)
+                        .setMaxValue(65535)
+                        .build());
+
     return obj;
 }
-
-#if DAQMODULES_LT_STREAMING_ENABLE_TLS
-
-PropertyObjectPtr WsStreaming::createDefaultSecureConfig()
-{
-    constexpr Int minPortValue = 0;
-    constexpr Int maxPortValue = 65535;
-
-    auto defaultConfig = PropertyObject();
-
-    {
-        auto builder = IntPropertyBuilder(PROPERTY_WSS_STREAMING_PORT_CLIENT, DEFAULT_WSS_STREAMING_PORT)
-                           .setMinValue(minPortValue)
-                           .setMaxValue(maxPortValue);
-        defaultConfig.addProperty(builder.build());
-    }
-
-    {
-        auto builder = BoolPropertyBuilder(PROPERTY_VERIFY_SERVER_CERT_CLIENT, DEFAULT_VERIFY_SERVER_CERT);
-        defaultConfig.addProperty(builder.build());
-    }
-
-    const auto verifyingServer = std::string("$") + PROPERTY_VERIFY_SERVER_CERT_CLIENT + " == 1";
-    const auto verifyingServerWithMtls =
-        "(" + verifyingServer + ") && ($" + PROPERTY_ENABLE_MTLS_CLIENT + " == 1)";
-
-    {
-        auto builder = BoolPropertyBuilder(PROPERTY_ENABLE_MTLS_CLIENT, DEFAULT_ENABLE_MTLS)
-                           .setVisible(EvalValue(verifyingServer));
-        defaultConfig.addProperty(builder.build());
-    }
-
-    {
-        auto builder = StringPropertyBuilder(PROPERTY_WSS_CERT_FILE_PATH_CLIENT, DEFAULT_WSS_CERT_FILE_PATH)
-                           .setVisible(EvalValue(verifyingServerWithMtls));
-        defaultConfig.addProperty(builder.build());
-    }
-
-    {
-        auto builder = StringPropertyBuilder(PROPERTY_WSS_KEY_FILE_PATH_CLIENT, DEFAULT_WSS_KEY_FILE_PATH)
-                           .setVisible(EvalValue(verifyingServerWithMtls));
-        defaultConfig.addProperty(builder.build());
-    }
-
-    {
-        auto builder = StringPropertyBuilder(PROPERTY_WSS_CA_CERT_FILE_PATH_CLIENT, DEFAULT_WSS_CA_CERT_FILE_PATH)
-                           .setVisible(EvalValue(verifyingServer));
-        defaultConfig.addProperty(builder.build());
-    }
-
-    return defaultConfig;
-}
-
-#endif
 
 void WsStreaming::onSetActive(bool active)
 {

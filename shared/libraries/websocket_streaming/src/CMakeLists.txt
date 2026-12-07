@@ -17,6 +17,7 @@ set(SRC_PublicHeaders
     common.h
     constants.h
     descriptor_to_metadata.h
+    lt_transport_options.h
     metadata_to_descriptor.h
     remote_signal_handler.h
     ws_streaming_device.h

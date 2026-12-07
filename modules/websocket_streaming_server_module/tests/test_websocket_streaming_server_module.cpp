@@ -376,20 +376,63 @@ TEST_F(WsStreamingServerModuleTest, GetAvailableComponentTypes)
     ASSERT_EQ(serverTypes.get("OpenDAQLTStreaming").getId(), "OpenDAQLTStreaming");
 }
 
+TEST_F(WsStreamingServerModuleTest, ServerTypeListsTransportOptions)
+{
+    const auto module = CreateModule();
+    const auto options = module.getAvailableServerTypes().get("OpenDAQLTStreaming").getAvailableTransportOptions();
+
+    std::vector<std::string> ids;
+    for (const auto& id : options.getKeyList())
+        ids.push_back(id.toStdString());
+#if DAQMODULES_LT_STREAMING_ENABLE_TLS
+    ASSERT_EQ(ids, (std::vector<std::string>{CONST_LT_TRANSPORT_WS, CONST_LT_TRANSPORT_WSS}));
+#else
+    ASSERT_EQ(ids, std::vector<std::string>{CONST_LT_TRANSPORT_WS});
+#endif
+
+    const TransportOptionPtr ws = options.get(CONST_LT_TRANSPORT_WS);
+    ASSERT_EQ(ws.getPort(), DEFAULT_WS_STREAMING_PORT);
+    ASSERT_EQ(ws.getSecurityMode(), SecurityMode::None);
+    ASSERT_FALSE(ws.getCertificateRequired());
+
+#if DAQMODULES_LT_STREAMING_ENABLE_TLS
+    const TransportOptionPtr wss = options.get(CONST_LT_TRANSPORT_WSS);
+    ASSERT_EQ(wss.getPort(), DEFAULT_WSS_STREAMING_PORT);
+    ASSERT_EQ(wss.getSecurityMode(), SecurityMode::Encrypted);
+    ASSERT_FALSE(wss.getCertificateRequired());
+#endif
+}
+
+TEST_F(WsStreamingServerModuleTest, CreatedServerHasTheTypeOfTheModule)
+{
+    const auto instance = Instance();
+    auto module = CreateModule(instance.getContext());
+    auto server = module.createServer("OpenDAQLTStreaming", instance.getRootDevice(), CreateWsOnlyConfig(module, 7659));
+
+    const auto expected = module.getAvailableServerTypes().get("OpenDAQLTStreaming").getAvailableTransportOptions();
+    const auto type = server.getServerType();
+    ASSERT_EQ(type.getId(), "OpenDAQLTStreaming");
+    ASSERT_EQ(type.getAvailableTransportOptions().getCount(), expected.getCount());
+    for (const auto& id : expected.getKeyList())
+        ASSERT_TRUE(type.getAvailableTransportOptions().hasKey(id)) << id;
+
+    server.stop();
+}
+
 TEST_F(WsStreamingServerModuleTest, ServerConfig)
 {
     auto config = CreateServerConfig();
     ASSERT_TRUE(config.assigned());
 
 #if DAQMODULES_LT_STREAMING_ENABLE_TLS
-    ASSERT_EQ(config.getAllProperties().getCount(), 11u);
+    ASSERT_EQ(config.getAllProperties().getCount(), 9u);
 #else
     ASSERT_EQ(config.getAllProperties().getCount(), 5u);
 #endif
 
-    ASSERT_TRUE(config.hasProperty(PROPERTY_ENABLE_WS_STREAMING_PORT_SERVER));
-    ASSERT_EQ(config.getProperty(PROPERTY_ENABLE_WS_STREAMING_PORT_SERVER).getValueType(), CoreType::ctBool);
-    ASSERT_EQ(config.getPropertyValue(PROPERTY_ENABLE_WS_STREAMING_PORT_SERVER), DEFAULT_ENABLE_WS_STREAMING_PORT);
+    ASSERT_TRUE(config.hasProperty(PROPERTY_ENABLE_PLAIN_TRANSPORT_SERVER));
+    ASSERT_EQ(config.getProperty(PROPERTY_ENABLE_PLAIN_TRANSPORT_SERVER).getValueType(), CoreType::ctBool);
+    ASSERT_EQ(config.getPropertyValue(PROPERTY_ENABLE_PLAIN_TRANSPORT_SERVER), DEFAULT_ENABLE_PLAIN_TRANSPORT);
 
     ASSERT_TRUE(config.hasProperty(PROPERTY_ENABLE_WS_CONTROL_PORT_SERVER));
     ASSERT_EQ(config.getProperty(PROPERTY_ENABLE_WS_CONTROL_PORT_SERVER).getValueType(), CoreType::ctBool);
@@ -405,35 +448,26 @@ TEST_F(WsStreamingServerModuleTest, ServerConfig)
 
 #if DAQMODULES_LT_STREAMING_ENABLE_TLS
 
-    ASSERT_TRUE(config.hasProperty(PROPERTY_ENABLE_WSS_STREAMING_PORT_SERVER));
-    ASSERT_EQ(config.getProperty(PROPERTY_ENABLE_WSS_STREAMING_PORT_SERVER).getValueType(), CoreType::ctBool);
-    ASSERT_EQ(config.getPropertyValue(PROPERTY_ENABLE_WSS_STREAMING_PORT_SERVER), DEFAULT_ENABLE_WSS_STREAMING_PORT);
-
-    ASSERT_TRUE(config.hasProperty(PROPERTY_ENABLE_MTLS_SERVER));
-    ASSERT_EQ(config.getProperty(PROPERTY_ENABLE_MTLS_SERVER).getValueType(), CoreType::ctBool);
-    ASSERT_EQ(config.getPropertyValue(PROPERTY_ENABLE_MTLS_SERVER), DEFAULT_ENABLE_MTLS);
+    ASSERT_TRUE(config.hasProperty(PROPERTY_ENABLE_TLS_TRANSPORT_SERVER));
+    ASSERT_EQ(config.getProperty(PROPERTY_ENABLE_TLS_TRANSPORT_SERVER).getValueType(), CoreType::ctBool);
+    ASSERT_EQ(config.getPropertyValue(PROPERTY_ENABLE_TLS_TRANSPORT_SERVER), DEFAULT_ENABLE_TLS_TRANSPORT);
 
     ASSERT_TRUE(config.hasProperty(PROPERTY_WSS_STREAMING_PORT_SERVER));
     ASSERT_EQ(config.getProperty(PROPERTY_WSS_STREAMING_PORT_SERVER).getValueType(), CoreType::ctInt);
     ASSERT_EQ(config.getPropertyValue(PROPERTY_WSS_STREAMING_PORT_SERVER), DEFAULT_WSS_STREAMING_PORT);
 
-    ASSERT_TRUE(config.hasProperty(PROPERTY_WSS_CERT_FILE_PATH_SERVER));
-    ASSERT_EQ(config.getProperty(PROPERTY_WSS_CERT_FILE_PATH_SERVER).getValueType(), CoreType::ctString);
+    ASSERT_TRUE(config.hasProperty(PROPERTY_TLS_CERTIFICATE_PATH_SERVER));
+    ASSERT_EQ(config.getProperty(PROPERTY_TLS_CERTIFICATE_PATH_SERVER).getValueType(), CoreType::ctString);
 
-    ASSERT_TRUE(config.hasProperty(PROPERTY_WSS_KEY_FILE_PATH_SERVER));
-    ASSERT_EQ(config.getProperty(PROPERTY_WSS_KEY_FILE_PATH_SERVER).getValueType(), CoreType::ctString);
-
-    ASSERT_TRUE(config.hasProperty(PROPERTY_WSS_CA_CERT_FILE_PATH_SERVER));
-    ASSERT_EQ(config.getProperty(PROPERTY_WSS_CA_CERT_FILE_PATH_SERVER).getValueType(), CoreType::ctString);
+    ASSERT_TRUE(config.hasProperty(PROPERTY_TLS_PRIVATE_KEY_PATH_SERVER));
+    ASSERT_EQ(config.getProperty(PROPERTY_TLS_PRIVATE_KEY_PATH_SERVER).getValueType(), CoreType::ctString);
 
 #else
 
-    ASSERT_FALSE(config.hasProperty(PROPERTY_ENABLE_WSS_STREAMING_PORT_SERVER));
-    ASSERT_FALSE(config.hasProperty(PROPERTY_ENABLE_MTLS_SERVER));
+    ASSERT_FALSE(config.hasProperty(PROPERTY_ENABLE_TLS_TRANSPORT_SERVER));
     ASSERT_FALSE(config.hasProperty(PROPERTY_WSS_STREAMING_PORT_SERVER));
-    ASSERT_FALSE(config.hasProperty(PROPERTY_WSS_CERT_FILE_PATH_SERVER));
-    ASSERT_FALSE(config.hasProperty(PROPERTY_WSS_KEY_FILE_PATH_SERVER));
-    ASSERT_FALSE(config.hasProperty(PROPERTY_WSS_CA_CERT_FILE_PATH_SERVER));
+    ASSERT_FALSE(config.hasProperty(PROPERTY_TLS_CERTIFICATE_PATH_SERVER));
+    ASSERT_FALSE(config.hasProperty(PROPERTY_TLS_PRIVATE_KEY_PATH_SERVER));
 
 #endif
 
@@ -445,9 +479,9 @@ TEST_F(WsStreamingServerModuleTest, ServerConfigVisibility)
 {
     auto config = CreateServerConfig();
 
-    config.setPropertyValue(PROPERTY_ENABLE_WS_STREAMING_PORT_SERVER, True);
+    config.setPropertyValue(PROPERTY_ENABLE_PLAIN_TRANSPORT_SERVER, True);
     ASSERT_TRUE(config.getProperty(PROPERTY_WS_STREAMING_PORT_SERVER).getVisible());
-    config.setPropertyValue(PROPERTY_ENABLE_WS_STREAMING_PORT_SERVER, False);
+    config.setPropertyValue(PROPERTY_ENABLE_PLAIN_TRANSPORT_SERVER, False);
     ASSERT_FALSE(config.getProperty(PROPERTY_WS_STREAMING_PORT_SERVER).getVisible());
 
     config.setPropertyValue(PROPERTY_ENABLE_WS_CONTROL_PORT_SERVER, True);
@@ -457,28 +491,15 @@ TEST_F(WsStreamingServerModuleTest, ServerConfigVisibility)
 
 #if DAQMODULES_LT_STREAMING_ENABLE_TLS
 
-    config.setPropertyValue(PROPERTY_ENABLE_WSS_STREAMING_PORT_SERVER, False);
-    ASSERT_FALSE(config.getProperty(PROPERTY_ENABLE_MTLS_SERVER).getVisible());
+    config.setPropertyValue(PROPERTY_ENABLE_TLS_TRANSPORT_SERVER, False);
     ASSERT_FALSE(config.getProperty(PROPERTY_WSS_STREAMING_PORT_SERVER).getVisible());
-    ASSERT_FALSE(config.getProperty(PROPERTY_WSS_CERT_FILE_PATH_SERVER).getVisible());
-    ASSERT_FALSE(config.getProperty(PROPERTY_WSS_KEY_FILE_PATH_SERVER).getVisible());
+    ASSERT_FALSE(config.getProperty(PROPERTY_TLS_CERTIFICATE_PATH_SERVER).getVisible());
+    ASSERT_FALSE(config.getProperty(PROPERTY_TLS_PRIVATE_KEY_PATH_SERVER).getVisible());
 
-    config.setPropertyValue(PROPERTY_ENABLE_WSS_STREAMING_PORT_SERVER, True);
-    ASSERT_TRUE(config.getProperty(PROPERTY_ENABLE_MTLS_SERVER).getVisible());
+    config.setPropertyValue(PROPERTY_ENABLE_TLS_TRANSPORT_SERVER, True);
     ASSERT_TRUE(config.getProperty(PROPERTY_WSS_STREAMING_PORT_SERVER).getVisible());
-    ASSERT_TRUE(config.getProperty(PROPERTY_WSS_CERT_FILE_PATH_SERVER).getVisible());
-    ASSERT_TRUE(config.getProperty(PROPERTY_WSS_KEY_FILE_PATH_SERVER).getVisible());
-
-    config.setPropertyValue(PROPERTY_ENABLE_WSS_STREAMING_PORT_SERVER, True);
-    config.setPropertyValue(PROPERTY_ENABLE_MTLS_SERVER, True);
-    ASSERT_TRUE(config.getProperty(PROPERTY_WSS_CA_CERT_FILE_PATH_SERVER).getVisible());
-
-    config.setPropertyValue(PROPERTY_ENABLE_MTLS_SERVER, False);
-    ASSERT_FALSE(config.getProperty(PROPERTY_WSS_CA_CERT_FILE_PATH_SERVER).getVisible());
-
-    config.setPropertyValue(PROPERTY_ENABLE_MTLS_SERVER, True);
-    config.setPropertyValue(PROPERTY_ENABLE_WSS_STREAMING_PORT_SERVER, False);
-    ASSERT_FALSE(config.getProperty(PROPERTY_WSS_CA_CERT_FILE_PATH_SERVER).getVisible());
+    ASSERT_TRUE(config.getProperty(PROPERTY_TLS_CERTIFICATE_PATH_SERVER).getVisible());
+    ASSERT_TRUE(config.getProperty(PROPERTY_TLS_PRIVATE_KEY_PATH_SERVER).getVisible());
 
 #endif
 }
@@ -491,12 +512,16 @@ TEST_F(WsStreamingServerModuleTest, AddCapabilityWsOnly)
 
     const auto info = instance.getRootDevice().getInfo();
     ASSERT_TRUE(info.hasServerCapability(CONST_LT_STREAMING_ID));
-    ASSERT_FALSE(info.hasServerCapability(CONST_LTS_STREAMING_ID));
 
     const auto cap = info.getServerCapability(CONST_LT_STREAMING_ID);
     ASSERT_EQ(cap.getPrefix(), CONST_LT_STREAMING_PREFIX);
     ASSERT_EQ(cap.getPort(), 7650);
     ASSERT_EQ(cap.getConnectionType(), "TCP/IP");
+
+    const auto options = cap.getAvailableTransportOptions();
+    ASSERT_EQ(options.getCount(), 1u);
+    ASSERT_TRUE(options.hasKey(CONST_LT_TRANSPORT_WS));
+    ASSERT_EQ(TransportOptionPtr(options.get(CONST_LT_TRANSPORT_WS)).getPort(), 7650);
 
     server.stop();
 }
@@ -512,7 +537,6 @@ TEST_F(WsStreamingServerModuleTest, RemoveCapabilityOnStop)
 
     server.stop();
     ASSERT_FALSE(info.hasServerCapability(CONST_LT_STREAMING_ID));
-    ASSERT_FALSE(info.hasServerCapability(CONST_LTS_STREAMING_ID));
 
     // openDAQ may call stop() more than once and the destructor stops the server again
     ASSERT_NO_THROW(server.stop());
@@ -551,18 +575,14 @@ TEST_F(WsStreamingServerModuleTest, PartialConfigIsCompleted)
     const auto instance = Instance();
 
     auto config = PropertyObject();
-    config.addProperty(BoolProperty(PROPERTY_ENABLE_WS_STREAMING_PORT_SERVER, True));
+    config.addProperty(BoolProperty(PROPERTY_ENABLE_PLAIN_TRANSPORT_SERVER, True));
     config.addProperty(BoolProperty(PROPERTY_ENABLE_WS_CONTROL_PORT_SERVER, False));
 
     ServerPtr server;
     ASSERT_NO_THROW((server = createWithImplementation<IServer, websocket_streaming::WsStreamingServer>(
                          instance.getRootDevice(), config, instance.getContext())));
 
-#if DAQMODULES_LT_STREAMING_ENABLE_TLS
-    ASSERT_EQ(config.getAllProperties().getCount(), 11u);
-#else
-    ASSERT_EQ(config.getAllProperties().getCount(), 5u);
-#endif
+    ASSERT_EQ(config.getAllProperties().getCount(), CreateServerConfig().getAllProperties().getCount());
     ASSERT_TRUE(config.hasProperty(PROPERTY_PATH_SERVER));
     ASSERT_EQ(config.getPropertyValue(PROPERTY_PATH_SERVER), "/");
     ASSERT_EQ(config.getPropertyValue(PROPERTY_WS_STREAMING_PORT_SERVER), DEFAULT_WS_STREAMING_PORT);
@@ -577,7 +597,7 @@ TEST_F(WsStreamingServerModuleTest, PartialConfigPreservesUserValues)
     const auto instance = Instance();
 
     auto config = PropertyObject();
-    config.addProperty(BoolProperty(PROPERTY_ENABLE_WS_STREAMING_PORT_SERVER, True));
+    config.addProperty(BoolProperty(PROPERTY_ENABLE_PLAIN_TRANSPORT_SERVER, True));
     config.addProperty(BoolProperty(PROPERTY_ENABLE_WS_CONTROL_PORT_SERVER, False));
     config.addProperty(IntProperty(PROPERTY_WS_STREAMING_PORT_SERVER, 7655));
 
@@ -586,7 +606,7 @@ TEST_F(WsStreamingServerModuleTest, PartialConfigPreservesUserValues)
 
     ASSERT_EQ(config.getPropertyValue(PROPERTY_WS_STREAMING_PORT_SERVER), 7655);
 #if DAQMODULES_LT_STREAMING_ENABLE_TLS
-    ASSERT_EQ(config.getPropertyValue(PROPERTY_ENABLE_WSS_STREAMING_PORT_SERVER), DEFAULT_ENABLE_WSS_STREAMING_PORT);
+    ASSERT_EQ(config.getPropertyValue(PROPERTY_ENABLE_TLS_TRANSPORT_SERVER), DEFAULT_ENABLE_TLS_TRANSPORT);
 #endif
     ASSERT_EQ(instance.getRootDevice().getInfo().getServerCapability(CONST_LT_STREAMING_ID).getPort(), 7655);
 
@@ -598,7 +618,7 @@ TEST_F(WsStreamingServerModuleTest, PartialConfigKeepsForeignProperties)
     const auto instance = Instance();
 
     auto config = PropertyObject();
-    config.addProperty(BoolProperty(PROPERTY_ENABLE_WS_STREAMING_PORT_SERVER, True));
+    config.addProperty(BoolProperty(PROPERTY_ENABLE_PLAIN_TRANSPORT_SERVER, True));
     config.addProperty(BoolProperty(PROPERTY_ENABLE_WS_CONTROL_PORT_SERVER, False));
     config.addProperty(IntProperty(PROPERTY_WS_STREAMING_PORT_SERVER, 7656));
     config.addProperty(StringProperty("SomeForeignProperty", "keep me"));
@@ -607,11 +627,7 @@ TEST_F(WsStreamingServerModuleTest, PartialConfigKeepsForeignProperties)
     ASSERT_NO_THROW((server = createWithImplementation<IServer, websocket_streaming::WsStreamingServer>(
                          instance.getRootDevice(), config, instance.getContext())));
 
-#if DAQMODULES_LT_STREAMING_ENABLE_TLS
-    ASSERT_EQ(config.getAllProperties().getCount(), 12u);
-#else
-    ASSERT_EQ(config.getAllProperties().getCount(), 6u);
-#endif
+    ASSERT_EQ(config.getAllProperties().getCount(), CreateServerConfig().getAllProperties().getCount() + 1);
     ASSERT_EQ(config.getPropertyValue("SomeForeignProperty"), "keep me");
 
     server.stop();
@@ -623,16 +639,16 @@ TEST_F(WsStreamingServerModuleTest, CreateServerRejectsAllChannelsDisabled)
     auto module = CreateModule(instance.getContext());
 
     auto config = CreateWsOnlyConfig(module, 7657);
-    config.setPropertyValue(PROPERTY_ENABLE_WS_STREAMING_PORT_SERVER, False);
+    config.setPropertyValue(PROPERTY_ENABLE_PLAIN_TRANSPORT_SERVER, False);
 
 #if DAQMODULES_LT_STREAMING_ENABLE_TLS
     ASSERT_THROW_MSG(module.createServer("OpenDAQLTStreaming", instance.getRootDevice(), config),
                      InvalidParameterException,
-                     "Neither the websocket streaming port nor the TLS streaming port is enabled");
+                     "Neither \"EnablePlainTransport\" nor \"EnableTlsTransport\" is enabled");
 #else
     ASSERT_THROW_MSG(module.createServer("OpenDAQLTStreaming", instance.getRootDevice(), config),
                      InvalidParameterException,
-                     "The websocket streaming port is not enabled");
+                     "\"EnablePlainTransport\" is not enabled");
 #endif
 
     ASSERT_FALSE(instance.getRootDevice().getInfo().hasServerCapability(CONST_LT_STREAMING_ID));
@@ -651,7 +667,7 @@ TEST_F(WsStreamingServerModuleTest, ProviderOptionsOverrideDefaults)
     ASSERT_EQ(config.getPropertyValue(PROPERTY_WS_STREAMING_PORT_SERVER), 7660);
     ASSERT_EQ(config.getPropertyValue(PROPERTY_ENABLE_WS_CONTROL_PORT_SERVER), False);
     ASSERT_EQ(config.getPropertyValue(PROPERTY_PATH_SERVER), "/lt");
-    ASSERT_EQ(config.getPropertyValue(PROPERTY_ENABLE_WS_STREAMING_PORT_SERVER), DEFAULT_ENABLE_WS_STREAMING_PORT);
+    ASSERT_EQ(config.getPropertyValue(PROPERTY_ENABLE_PLAIN_TRANSPORT_SERVER), DEFAULT_ENABLE_PLAIN_TRANSPORT);
 
     auto module = CreateModule(context);
     auto typeConfig = module.getAvailableServerTypes().get("OpenDAQLTStreaming").createDefaultConfig();
@@ -671,11 +687,7 @@ TEST_F(WsStreamingServerModuleTest, ProviderOptionsIgnoreUnknownKeys)
     PropertyObjectPtr config;
     ASSERT_NO_THROW(config = WsStreamingServer::createDefaultConfig(context));
 
-#if DAQMODULES_LT_STREAMING_ENABLE_TLS
-    ASSERT_EQ(config.getAllProperties().getCount(), 11u);
-#else
-    ASSERT_EQ(config.getAllProperties().getCount(), 5u);
-#endif
+    ASSERT_EQ(config.getAllProperties().getCount(), CreateServerConfig().getAllProperties().getCount());
     ASSERT_FALSE(config.hasProperty("NoSuchProperty"));
     ASSERT_EQ(config.getPropertyValue(PROPERTY_WS_STREAMING_PORT_SERVER), 7661);
 }
