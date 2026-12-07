@@ -1067,7 +1067,7 @@ TEST_P(DeviceCompatibilityTest, LateDomainLinkReachesClientsOfAForwardingServer)
 
     const std::uint16_t port = GetParam() == CommandTransport::InBand ? 7690 : 7691;
     auto config = PropertyObject();
-    config.addProperty(BoolProperty(websocket_streaming::PROPERTY_ENABLE_WS_STREAMING_PORT_SERVER, True));
+    config.addProperty(BoolProperty(websocket_streaming::PROPERTY_ENABLE_PLAIN_TRANSPORT_SERVER, True));
     config.addProperty(BoolProperty(websocket_streaming::PROPERTY_ENABLE_WS_CONTROL_PORT_SERVER, False));
     config.addProperty(IntProperty(websocket_streaming::PROPERTY_WS_STREAMING_PORT_SERVER, port));
     auto server = createWithImplementation<IServer, websocket_streaming::WsStreamingServer>(

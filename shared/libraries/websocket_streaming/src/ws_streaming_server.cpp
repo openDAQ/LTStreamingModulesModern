@@ -90,7 +90,7 @@ PropertyObjectPtr WsStreamingServer::createDefaultConfig()
     auto defaultConfig = PropertyObject();
 
     {
-        auto builder = BoolPropertyBuilder(PROPERTY_ENABLE_WS_STREAMING_PORT_SERVER, DEFAULT_ENABLE_WS_STREAMING_PORT);
+        auto builder = BoolPropertyBuilder(PROPERTY_ENABLE_PLAIN_TRANSPORT_SERVER, DEFAULT_ENABLE_PLAIN_TRANSPORT);
         defaultConfig.addProperty(builder.build());
     }
 
@@ -103,7 +103,7 @@ PropertyObjectPtr WsStreamingServer::createDefaultConfig()
         auto builder = IntPropertyBuilder(PROPERTY_WS_STREAMING_PORT_SERVER, DEFAULT_WS_STREAMING_PORT)
                            .setMinValue(minPortValue)
                            .setMaxValue(maxPortValue)
-                           .setVisible(EvalValue(std::string("$") + PROPERTY_ENABLE_WS_STREAMING_PORT_SERVER + " == 1"));
+                           .setVisible(EvalValue(std::string("$") + PROPERTY_ENABLE_PLAIN_TRANSPORT_SERVER + " == 1"));
         defaultConfig.addProperty(builder.build());
     }
 
@@ -118,7 +118,7 @@ PropertyObjectPtr WsStreamingServer::createDefaultConfig()
 #if DAQMODULES_LT_STREAMING_ENABLE_TLS
 
     {
-        auto builder = BoolPropertyBuilder(PROPERTY_ENABLE_WSS_STREAMING_PORT_SERVER, DEFAULT_ENABLE_WSS_STREAMING_PORT);
+        auto builder = BoolPropertyBuilder(PROPERTY_ENABLE_TLS_TRANSPORT_SERVER, DEFAULT_ENABLE_TLS_TRANSPORT);
         defaultConfig.addProperty(builder.build());
     }
 
@@ -126,19 +126,19 @@ PropertyObjectPtr WsStreamingServer::createDefaultConfig()
         auto builder = IntPropertyBuilder(PROPERTY_WSS_STREAMING_PORT_SERVER, DEFAULT_WSS_STREAMING_PORT)
                            .setMinValue(minPortValue)
                            .setMaxValue(maxPortValue)
-                           .setVisible(EvalValue(std::string("$") + PROPERTY_ENABLE_WSS_STREAMING_PORT_SERVER + " == 1"));
+                           .setVisible(EvalValue(std::string("$") + PROPERTY_ENABLE_TLS_TRANSPORT_SERVER + " == 1"));
         defaultConfig.addProperty(builder.build());
     }
 
     {
-        auto builder = StringPropertyBuilder(PROPERTY_WSS_CERT_FILE_PATH_SERVER, DEFAULT_WSS_CERT_FILE_PATH)
-                           .setVisible(EvalValue(std::string("$") + PROPERTY_ENABLE_WSS_STREAMING_PORT_SERVER + " == 1"));
+        auto builder = StringPropertyBuilder(PROPERTY_TLS_CERTIFICATE_PATH_SERVER, DEFAULT_TLS_CERTIFICATE_PATH)
+                           .setVisible(EvalValue(std::string("$") + PROPERTY_ENABLE_TLS_TRANSPORT_SERVER + " == 1"));
         defaultConfig.addProperty(builder.build());
     }
 
     {
-        auto builder = StringPropertyBuilder(PROPERTY_WSS_KEY_FILE_PATH_SERVER, DEFAULT_WSS_KEY_FILE_PATH)
-                           .setVisible(EvalValue(std::string("$") + PROPERTY_ENABLE_WSS_STREAMING_PORT_SERVER + " == 1"));
+        auto builder = StringPropertyBuilder(PROPERTY_TLS_PRIVATE_KEY_PATH_SERVER, DEFAULT_TLS_PRIVATE_KEY_PATH)
+                           .setVisible(EvalValue(std::string("$") + PROPERTY_ENABLE_TLS_TRANSPORT_SERVER + " == 1"));
         defaultConfig.addProperty(builder.build());
     }
 
@@ -186,9 +186,9 @@ WsStreamingServer::WsStreamingServer(
     // if the config does not contain all the default properties, add them to the config
     addDefaultConfig(this->config);
 
-    _ws_channel_enabled = (this->config.getPropertyValue(PROPERTY_ENABLE_WS_STREAMING_PORT_SERVER).asPtr<IBoolean>().getValue(False) == True);
+    _ws_channel_enabled = (this->config.getPropertyValue(PROPERTY_ENABLE_PLAIN_TRANSPORT_SERVER).asPtr<IBoolean>().getValue(False) == True);
 #if DAQMODULES_LT_STREAMING_ENABLE_TLS
-    _wss_channel_enabled = (this->config.getPropertyValue(PROPERTY_ENABLE_WSS_STREAMING_PORT_SERVER).asPtr<IBoolean>().getValue(False) == True);
+    _wss_channel_enabled = (this->config.getPropertyValue(PROPERTY_ENABLE_TLS_TRANSPORT_SERVER).asPtr<IBoolean>().getValue(False) == True);
 #endif
     const bool control_channel_enabled =
         (this->config.getPropertyValue(PROPERTY_ENABLE_WS_CONTROL_PORT_SERVER).asPtr<IBoolean>().getValue(False) == True);
@@ -197,17 +197,20 @@ WsStreamingServer::WsStreamingServer(
     {
 #if DAQMODULES_LT_STREAMING_ENABLE_TLS
         DAQ_THROW_EXCEPTION(InvalidParameterException,
-                            "Neither the websocket streaming port nor the TLS streaming port is enabled");
+                            "Neither \"{}\" nor \"{}\" is enabled",
+                            PROPERTY_ENABLE_PLAIN_TRANSPORT_SERVER,
+                            PROPERTY_ENABLE_TLS_TRANSPORT_SERVER);
 #else
-        DAQ_THROW_EXCEPTION(InvalidParameterException,
-                            "The websocket streaming port is not enabled");
+        DAQ_THROW_EXCEPTION(InvalidParameterException, "\"{}\" is not enabled", PROPERTY_ENABLE_PLAIN_TRANSPORT_SERVER);
 #endif
     }
 
     if (control_channel_enabled && !_ws_channel_enabled)
     {
         DAQ_THROW_EXCEPTION(InvalidParameterException,
-                            "The control port cannot be enabled without the websocket streaming port");
+                            "\"{}\" cannot be enabled without \"{}\"",
+                            PROPERTY_ENABLE_WS_CONTROL_PORT_SERVER,
+                            PROPERTY_ENABLE_PLAIN_TRANSPORT_SERVER);
     }
 
     if (_ws_channel_enabled)
@@ -224,8 +227,8 @@ WsStreamingServer::WsStreamingServer(
 
     if (_wss_channel_enabled)
     {
-        std::string server_cert = this->config.getPropertyValue(PROPERTY_WSS_CERT_FILE_PATH_SERVER).asPtr<IString>().toStdString();
-        std::string server_key = this->config.getPropertyValue(PROPERTY_WSS_KEY_FILE_PATH_SERVER).asPtr<IString>().toStdString();
+        std::string server_cert = this->config.getPropertyValue(PROPERTY_TLS_CERTIFICATE_PATH_SERVER).asPtr<IString>().toStdString();
+        std::string server_key = this->config.getPropertyValue(PROPERTY_TLS_PRIVATE_KEY_PATH_SERVER).asPtr<IString>().toStdString();
 
         if (server_cert.empty() || server_key.empty())
         {

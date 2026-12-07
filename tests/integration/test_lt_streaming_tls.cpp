@@ -136,9 +136,9 @@ protected:
     PropertyObjectPtr insecureServerConfig(const InstancePtr& instance, int wsPort)
     {
         auto cfg = baseServerConfig(instance);
-        cfg.setPropertyValue(PROPERTY_ENABLE_WS_STREAMING_PORT_SERVER, True);
+        cfg.setPropertyValue(PROPERTY_ENABLE_PLAIN_TRANSPORT_SERVER, True);
         cfg.setPropertyValue(PROPERTY_ENABLE_WS_CONTROL_PORT_SERVER, False);
-        cfg.setPropertyValue(PROPERTY_ENABLE_WSS_STREAMING_PORT_SERVER, False);
+        cfg.setPropertyValue(PROPERTY_ENABLE_TLS_TRANSPORT_SERVER, False);
         cfg.setPropertyValue(PROPERTY_WS_STREAMING_PORT_SERVER, wsPort);
         return cfg;
     }
@@ -146,25 +146,25 @@ protected:
     PropertyObjectPtr secureServerConfig(const InstancePtr& instance, int wssPort)
     {
         auto cfg = baseServerConfig(instance);
-        cfg.setPropertyValue(PROPERTY_ENABLE_WS_STREAMING_PORT_SERVER, False);
+        cfg.setPropertyValue(PROPERTY_ENABLE_PLAIN_TRANSPORT_SERVER, False);
         cfg.setPropertyValue(PROPERTY_ENABLE_WS_CONTROL_PORT_SERVER, False);
-        cfg.setPropertyValue(PROPERTY_ENABLE_WSS_STREAMING_PORT_SERVER, True);
+        cfg.setPropertyValue(PROPERTY_ENABLE_TLS_TRANSPORT_SERVER, True);
         cfg.setPropertyValue(PROPERTY_WSS_STREAMING_PORT_SERVER, wssPort);
-        cfg.setPropertyValue(PROPERTY_WSS_CERT_FILE_PATH_SERVER, SERVER_CERT);
-        cfg.setPropertyValue(PROPERTY_WSS_KEY_FILE_PATH_SERVER, SERVER_KEY);
+        cfg.setPropertyValue(PROPERTY_TLS_CERTIFICATE_PATH_SERVER, SERVER_CERT);
+        cfg.setPropertyValue(PROPERTY_TLS_PRIVATE_KEY_PATH_SERVER, SERVER_KEY);
         return cfg;
     }
 
     PropertyObjectPtr bothChannelsServerConfig(const InstancePtr& instance, int wsPort, int wssPort)
     {
         auto cfg = baseServerConfig(instance);
-        cfg.setPropertyValue(PROPERTY_ENABLE_WS_STREAMING_PORT_SERVER, True);
+        cfg.setPropertyValue(PROPERTY_ENABLE_PLAIN_TRANSPORT_SERVER, True);
         cfg.setPropertyValue(PROPERTY_ENABLE_WS_CONTROL_PORT_SERVER, False);
         cfg.setPropertyValue(PROPERTY_WS_STREAMING_PORT_SERVER, wsPort);
-        cfg.setPropertyValue(PROPERTY_ENABLE_WSS_STREAMING_PORT_SERVER, True);
+        cfg.setPropertyValue(PROPERTY_ENABLE_TLS_TRANSPORT_SERVER, True);
         cfg.setPropertyValue(PROPERTY_WSS_STREAMING_PORT_SERVER, wssPort);
-        cfg.setPropertyValue(PROPERTY_WSS_CERT_FILE_PATH_SERVER, SERVER_CERT);
-        cfg.setPropertyValue(PROPERTY_WSS_KEY_FILE_PATH_SERVER, SERVER_KEY);
+        cfg.setPropertyValue(PROPERTY_TLS_CERTIFICATE_PATH_SERVER, SERVER_CERT);
+        cfg.setPropertyValue(PROPERTY_TLS_PRIVATE_KEY_PATH_SERVER, SERVER_KEY);
         return cfg;
     }
 
@@ -405,7 +405,7 @@ TEST_F(LtStreamingTlsTest, ServerRejectsMissingCertificateFile)
 {
     auto instance = createServerInstanceWithDevice();
     auto config = secureServerConfig(instance, 7619);
-    config.setPropertyValue(PROPERTY_WSS_CERT_FILE_PATH_SERVER, "secrets/does-not-exist.crt");
+    config.setPropertyValue(PROPERTY_TLS_CERTIFICATE_PATH_SERVER, "secrets/does-not-exist.crt");
 
     ASSERT_THROW_MSG(instance.addServer(SERVER_TYPE_ID, config),
                      InvalidParameterException,
@@ -416,7 +416,7 @@ TEST_F(LtStreamingTlsTest, ServerRejectsMismatchedKey)
 {
     auto instance = createServerInstanceWithDevice();
     auto config = secureServerConfig(instance, 7620);
-    config.setPropertyValue(PROPERTY_WSS_KEY_FILE_PATH_SERVER, CLIENT_KEY);
+    config.setPropertyValue(PROPERTY_TLS_PRIVATE_KEY_PATH_SERVER, CLIENT_KEY);
 
     ASSERT_THROW_MSG(instance.addServer(SERVER_TYPE_ID, config),
                      InvalidParameterException,
@@ -502,7 +502,7 @@ TEST_F(LtStreamingTlsTest, FailedSecondServerLeavesFirstIntact)
     instance.addServer(SERVER_TYPE_ID, insecureServerConfig(instance, 7635));
 
     auto badConfig = secureServerConfig(instance, 7636);
-    badConfig.setPropertyValue(PROPERTY_WSS_CERT_FILE_PATH_SERVER, "secrets/does-not-exist.crt");
+    badConfig.setPropertyValue(PROPERTY_TLS_CERTIFICATE_PATH_SERVER, "secrets/does-not-exist.crt");
     ASSERT_THROW(instance.addServer(SERVER_TYPE_ID, badConfig), InvalidParameterException);
 
     // rejected because the device already carries an LT capability, not because of the config
