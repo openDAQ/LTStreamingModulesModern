@@ -15,6 +15,7 @@
  */
 
 #include <algorithm>
+#include <map>
 #include <mutex>
 #include <regex>
 #include <string>
@@ -61,6 +62,39 @@ DictPtr<IString, ITransportOption> SupportedTransportOptions(const DictPtr<IStri
     return supported;
 }
 
+std::string TransportOfService(const std::string& serviceName)
+{
+    return serviceName == CONST_LT_WSS_SERVICE_NAME ? CONST_LT_TRANSPORT_WSS : CONST_LT_TRANSPORT_WS;
+}
+
+int ServicePreference(const std::string& serviceName)
+{
+    if (serviceName == CONST_LT_WS_SERVICE_NAME || serviceName == CONST_LT_WSS_SERVICE_NAME)
+        return 0;
+    if (serviceName == CONST_LT_SERVICE_NAME)
+        return 1;
+    return 2;
+}
+
+// One service per channel, in the order discovered: a new service wins over the legacy ones
+void KeepPreferredServicePerChannel(std::vector<MdnsDiscoveredDevice>& services)
+{
+    std::vector<MdnsDiscoveredDevice> kept;
+    for (const auto& service : services)
+    {
+        const auto sameChannel = std::find_if(kept.begin(),
+                                              kept.end(),
+                                              [&service](const auto& k)
+                                              { return TransportOfService(k.serviceName) == TransportOfService(service.serviceName); });
+        if (sameChannel == kept.end())
+            kept.push_back(service);
+        else if (ServicePreference(service.serviceName) < ServicePreference(sameChannel->serviceName))
+            *sameChannel = service;
+    }
+
+    services = std::move(kept);
+}
+
 }
 
 WebsocketStreamingClientModule::WebsocketStreamingClientModule(ContextPtr context)
@@ -75,23 +109,21 @@ WebsocketStreamingClientModule::WebsocketStreamingClientModule(ContextPtr contex
     , deviceIndex(0)
     , discoveryClient({CONST_SERVICE_CAPABILITY})
 {
-    discoveryClient.initMdnsClient(List<IString>(CONST_LT_SERVICE_NAME, CONST_WS_SERVICE_NAME));
+    auto serviceNames = List<IString>();
+    for (const auto& serviceName : {CONST_LT_WS_SERVICE_NAME, CONST_LT_WSS_SERVICE_NAME, CONST_LT_SERVICE_NAME, CONST_WS_SERVICE_NAME})
+    {
+        if (isSupportedServiceName(serviceName))
+            serviceNames.pushBack(serviceName);
+    }
+    discoveryClient.initMdnsClient(serviceNames);
     loggerComponent = this->context.getLogger().getOrAddComponent("StreamingLTClient");
 }
 
 ListPtr<IDeviceInfo> WebsocketStreamingClientModule::onGetAvailableDevices()
 {
     auto availableDevices = List<IDeviceInfo>();
-    for (const auto& device : discoveryClient.discoverMdnsDevices())
-    {
-        if (!isSupportedServiceName(device.serviceName))
-        {
-            LOG_D("Ignoring discovered service \"{}\": not supported by this module", device.serviceName)
-            continue;
-        }
-
-        availableDevices.pushBack(populateDiscoveredDevice(device));
-    }
+    for (const auto& services : groupByDevice(discoveryClient.discoverMdnsDevices()))
+        availableDevices.pushBack(populateDiscoveredDevice(services));
     return availableDevices;
 }
 
@@ -339,15 +371,49 @@ StringPtr WebsocketStreamingClientModule::formNewStyleConnectionString(const Str
     return wsConnectionString;
 }
 
-DeviceInfoPtr WebsocketStreamingClientModule::populateDiscoveredDevice(const MdnsDiscoveredDevice& discoveredDevice)
+// The services of a device with a manufacturer and serial number make one group, the rest a group each
+std::vector<WebsocketStreamingClientModule::DiscoveredServices> WebsocketStreamingClientModule::groupByDevice(const DiscoveredServices& services)
 {
-    if (!isSupportedServiceName(discoveredDevice.serviceName))
+    std::map<std::string, DiscoveredServices> byDevice;
+    std::vector<DiscoveredServices> groups;
+    for (const auto& service : services)
     {
-        DAQ_THROW_EXCEPTION(InvalidParameterException,
-                            "Discovered device service name \"{}\" is not supported by the WebsocketStreamingClientModule.",
-                            discoveredDevice.serviceName);
+        if (!isSupportedServiceName(service.serviceName))
+            continue;
+
+        const auto manufacturer = service.getPropertyOrDefault("manufacturer");
+        const auto serialNumber = service.getPropertyOrDefault("serialNumber");
+        if (manufacturer.empty() || serialNumber.empty())
+            groups.push_back({service});
+        else
+            byDevice[manufacturer + "_" + serialNumber].push_back(service);
     }
 
+    for (auto& [_, deviceServices] : byDevice)
+    {
+        KeepPreferredServicePerChannel(deviceServices);
+        groups.push_back(std::move(deviceServices));
+    }
+
+    return groups;
+}
+
+DeviceInfoPtr WebsocketStreamingClientModule::populateDiscoveredDevice(const DiscoveredServices& services)
+{
+    if (services.empty())
+        DAQ_THROW_EXCEPTION(InvalidParameterException, "No discovered service to populate the device of");
+
+    for (const auto& service : services)
+    {
+        if (!isSupportedServiceName(service.serviceName))
+        {
+            DAQ_THROW_EXCEPTION(InvalidParameterException,
+                                "Discovered device service name \"{}\" is not supported by the WebsocketStreamingClientModule.",
+                                service.serviceName);
+        }
+    }
+
+    const auto& discoveredDevice = services.front();
     const StreamingTypePtr streamingType = WsStreaming::createType();
     const DeviceTypePtr deviceType = WsStreamingDevice::createNewType();
 
@@ -377,8 +443,8 @@ DeviceInfoPtr WebsocketStreamingClientModule::populateDiscoveredDevice(const Mdn
     cap.setConnectionType("TCP/IP");
     cap.setPrefix(streamingType.getConnectionStringPrefix());
     cap.setProtocolVersion(discoveredDevice.getPropertyOrDefault("protocolVersion", ""));
-    if (discoveredDevice.servicePort > 0)
-        cap.setPort(discoveredDevice.servicePort);
+    for (const auto& service : services)
+        cap.addAvailableTransportOption(LtTransportOption(TransportOfService(service.serviceName), service.servicePort));
 
     return populateDiscoveredDeviceInfo(
         DiscoveryClient::populateDiscoveredInfoProperties,
@@ -389,7 +455,10 @@ DeviceInfoPtr WebsocketStreamingClientModule::populateDiscoveredDevice(const Mdn
 
 bool WebsocketStreamingClientModule::isSupportedServiceName(const std::string& serviceName)
 {
-    return serviceName == CONST_LT_SERVICE_NAME || serviceName == CONST_WS_SERVICE_NAME;
+    if (serviceName == CONST_LT_WSS_SERVICE_NAME)
+        return DefaultLtTransportOptions().hasKey(CONST_LT_TRANSPORT_WSS);
+
+    return serviceName == CONST_LT_WS_SERVICE_NAME || serviceName == CONST_LT_SERVICE_NAME || serviceName == CONST_WS_SERVICE_NAME;
 }
 
 END_NAMESPACE_OPENDAQ_WEBSOCKET_STREAMING_CLIENT_MODULE

@@ -5,6 +5,7 @@
 #include <websocket_streaming_client_module/version.h>
 #include <websocket_streaming_client_module/websocket_streaming_client_module_impl.h>
 #include <websocket_streaming/constants.h>
+#include <websocket_streaming/lt_transport_options.h>
 #include <websocket_streaming/ws_streaming.h>
 
 #include <opendaq/module_ptr.h>
@@ -51,9 +52,41 @@ protected:
         return reinterpret_cast<WebsocketStreamingClientModule*>(module.getObject())->acceptsStreamingConnectionParameters(connectionString, config);
     }
 
+    using DiscoveredServices = WebsocketStreamingClientModule::DiscoveredServices;
+
     static DeviceInfoPtr populateDiscoveredDevice(const discovery::MdnsDiscoveredDevice& discoveredDevice)
     {
-        return WebsocketStreamingClientModule::populateDiscoveredDevice(discoveredDevice);
+        return WebsocketStreamingClientModule::populateDiscoveredDevice({discoveredDevice});
+    }
+
+    static DeviceInfoPtr populateDiscoveredDevice(const DiscoveredServices& services)
+    {
+        return WebsocketStreamingClientModule::populateDiscoveredDevice(services);
+    }
+
+    static std::vector<DiscoveredServices> groupByDevice(const DiscoveredServices& services)
+    {
+        return WebsocketStreamingClientModule::groupByDevice(services);
+    }
+
+    static bool isSupportedServiceName(const std::string& serviceName)
+    {
+        return WebsocketStreamingClientModule::isSupportedServiceName(serviceName);
+    }
+
+    static discovery::MdnsDiscoveredDevice makeDeviceService(const std::string& serviceName,
+                                                             uint32_t servicePort,
+                                                             const std::string& serialNumber = "Serial")
+    {
+        return makeDiscoveredDevice(serviceName, servicePort, {"192.168.1.10"}, {}, {{"manufacturer", "Man"}, {"serialNumber", serialNumber}});
+    }
+
+    static std::vector<std::string> serviceNames(const DiscoveredServices& services)
+    {
+        std::vector<std::string> names;
+        for (const auto& service : services)
+            names.push_back(service.serviceName);
+        return names;
     }
 
     static Bool completeServerCapability(const ModulePtr& module,
