@@ -25,7 +25,6 @@ BEGIN_NAMESPACE_OPENDAQ_WEBSOCKET_STREAMING
 /// @brief Creates the LT transport option with the given id at the given port.
 /// - "ws": plaintext.
 /// - "wss": TLS.
-/// - "wss-mtls": TLS, and the client presents a certificate.
 /// @throws NotFoundException for any other id.
 inline TransportOptionPtr LtTransportOption(const StringPtr& id, Int port)
 {
@@ -37,29 +36,18 @@ inline TransportOptionPtr LtTransportOption(const StringPtr& id, Int port)
             .setSecurityMode(SecurityMode::Encrypted)
             .setDescription("WebSocket over TLS")
             .build();
-    if (id == CONST_LT_TRANSPORT_WSS_MTLS)
-        return TransportOptionBuilder(id)
-            .setPort(port)
-            .setSecurityMode(SecurityMode::Encrypted)
-            .setCertificateRequired(True)
-            .setDescription("WebSocket over TLS with a client certificate")
-            .build();
 
     DAQ_THROW_EXCEPTION(NotFoundException, "There is no LT transport option \"{}\"", id);
 }
 
 /// @brief Creates the transport options this build supports, at their default ports, plaintext first.
 /// - "wss" needs a build with DAQMODULES_LT_STREAMING_ENABLE_TLS.
-/// - "wss-mtls" also needs the certificate settings, which LT_STREAMING_TLS_WITHOUT_SIGN leaves out.
 inline DictPtr<IString, ITransportOption> DefaultLtTransportOptions()
 {
     auto options = Dict<IString, ITransportOption>();
     options.set(CONST_LT_TRANSPORT_WS, LtTransportOption(CONST_LT_TRANSPORT_WS, DEFAULT_WS_STREAMING_PORT));
 #if DAQMODULES_LT_STREAMING_ENABLE_TLS
     options.set(CONST_LT_TRANSPORT_WSS, LtTransportOption(CONST_LT_TRANSPORT_WSS, DEFAULT_WSS_STREAMING_PORT));
-#ifndef LT_STREAMING_TLS_WITHOUT_SIGN
-    options.set(CONST_LT_TRANSPORT_WSS_MTLS, LtTransportOption(CONST_LT_TRANSPORT_WSS_MTLS, DEFAULT_WSS_STREAMING_PORT));
-#endif
 #endif
     return options;
 }

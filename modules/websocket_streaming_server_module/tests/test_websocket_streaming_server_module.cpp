@@ -384,10 +384,8 @@ TEST_F(WsStreamingServerModuleTest, ServerTypeListsTransportOptions)
     std::vector<std::string> ids;
     for (const auto& id : options.getKeyList())
         ids.push_back(id.toStdString());
-#if DAQMODULES_LT_STREAMING_ENABLE_TLS && defined(LT_STREAMING_TLS_WITHOUT_SIGN)
+#if DAQMODULES_LT_STREAMING_ENABLE_TLS
     ASSERT_EQ(ids, (std::vector<std::string>{CONST_LT_TRANSPORT_WS, CONST_LT_TRANSPORT_WSS}));
-#elif DAQMODULES_LT_STREAMING_ENABLE_TLS
-    ASSERT_EQ(ids, (std::vector<std::string>{CONST_LT_TRANSPORT_WS, CONST_LT_TRANSPORT_WSS, CONST_LT_TRANSPORT_WSS_MTLS}));
 #else
     ASSERT_EQ(ids, std::vector<std::string>{CONST_LT_TRANSPORT_WS});
 #endif
@@ -402,13 +400,6 @@ TEST_F(WsStreamingServerModuleTest, ServerTypeListsTransportOptions)
     ASSERT_EQ(wss.getPort(), DEFAULT_WSS_STREAMING_PORT);
     ASSERT_EQ(wss.getSecurityMode(), SecurityMode::Encrypted);
     ASSERT_FALSE(wss.getCertificateRequired());
-
-#ifndef LT_STREAMING_TLS_WITHOUT_SIGN
-    const TransportOptionPtr mtls = options.get(CONST_LT_TRANSPORT_WSS_MTLS);
-    ASSERT_EQ(mtls.getPort(), DEFAULT_WSS_STREAMING_PORT);
-    ASSERT_EQ(mtls.getSecurityMode(), SecurityMode::Encrypted);
-    ASSERT_TRUE(mtls.getCertificateRequired());
-#endif
 #endif
 }
 
@@ -433,10 +424,8 @@ TEST_F(WsStreamingServerModuleTest, ServerConfig)
     auto config = CreateServerConfig();
     ASSERT_TRUE(config.assigned());
 
-#if DAQMODULES_LT_STREAMING_ENABLE_TLS && defined(LT_STREAMING_TLS_WITHOUT_SIGN)
+#if DAQMODULES_LT_STREAMING_ENABLE_TLS
     ASSERT_EQ(config.getAllProperties().getCount(), 9u);
-#elif DAQMODULES_LT_STREAMING_ENABLE_TLS
-    ASSERT_EQ(config.getAllProperties().getCount(), 11u);
 #else
     ASSERT_EQ(config.getAllProperties().getCount(), 5u);
 #endif
@@ -463,12 +452,6 @@ TEST_F(WsStreamingServerModuleTest, ServerConfig)
     ASSERT_EQ(config.getProperty(PROPERTY_ENABLE_WSS_STREAMING_PORT_SERVER).getValueType(), CoreType::ctBool);
     ASSERT_EQ(config.getPropertyValue(PROPERTY_ENABLE_WSS_STREAMING_PORT_SERVER), DEFAULT_ENABLE_WSS_STREAMING_PORT);
 
-#ifndef LT_STREAMING_TLS_WITHOUT_SIGN
-    ASSERT_TRUE(config.hasProperty(PROPERTY_ENABLE_MTLS_SERVER));
-    ASSERT_EQ(config.getProperty(PROPERTY_ENABLE_MTLS_SERVER).getValueType(), CoreType::ctBool);
-    ASSERT_EQ(config.getPropertyValue(PROPERTY_ENABLE_MTLS_SERVER), DEFAULT_ENABLE_MTLS);
-#endif
-
     ASSERT_TRUE(config.hasProperty(PROPERTY_WSS_STREAMING_PORT_SERVER));
     ASSERT_EQ(config.getProperty(PROPERTY_WSS_STREAMING_PORT_SERVER).getValueType(), CoreType::ctInt);
     ASSERT_EQ(config.getPropertyValue(PROPERTY_WSS_STREAMING_PORT_SERVER), DEFAULT_WSS_STREAMING_PORT);
@@ -479,21 +462,12 @@ TEST_F(WsStreamingServerModuleTest, ServerConfig)
     ASSERT_TRUE(config.hasProperty(PROPERTY_WSS_KEY_FILE_PATH_SERVER));
     ASSERT_EQ(config.getProperty(PROPERTY_WSS_KEY_FILE_PATH_SERVER).getValueType(), CoreType::ctString);
 
-#ifndef LT_STREAMING_TLS_WITHOUT_SIGN
-    ASSERT_TRUE(config.hasProperty(PROPERTY_WSS_CA_CERT_FILE_PATH_SERVER));
-    ASSERT_EQ(config.getProperty(PROPERTY_WSS_CA_CERT_FILE_PATH_SERVER).getValueType(), CoreType::ctString);
-#endif
-
 #else
 
     ASSERT_FALSE(config.hasProperty(PROPERTY_ENABLE_WSS_STREAMING_PORT_SERVER));
     ASSERT_FALSE(config.hasProperty(PROPERTY_WSS_STREAMING_PORT_SERVER));
     ASSERT_FALSE(config.hasProperty(PROPERTY_WSS_CERT_FILE_PATH_SERVER));
     ASSERT_FALSE(config.hasProperty(PROPERTY_WSS_KEY_FILE_PATH_SERVER));
-#ifndef LT_STREAMING_TLS_WITHOUT_SIGN
-    ASSERT_FALSE(config.hasProperty(PROPERTY_ENABLE_MTLS_SERVER));
-    ASSERT_FALSE(config.hasProperty(PROPERTY_WSS_CA_CERT_FILE_PATH_SERVER));
-#endif
 
 #endif
 
@@ -526,25 +500,6 @@ TEST_F(WsStreamingServerModuleTest, ServerConfigVisibility)
     ASSERT_TRUE(config.getProperty(PROPERTY_WSS_STREAMING_PORT_SERVER).getVisible());
     ASSERT_TRUE(config.getProperty(PROPERTY_WSS_CERT_FILE_PATH_SERVER).getVisible());
     ASSERT_TRUE(config.getProperty(PROPERTY_WSS_KEY_FILE_PATH_SERVER).getVisible());
-
-#ifndef LT_STREAMING_TLS_WITHOUT_SIGN
-    config.setPropertyValue(PROPERTY_ENABLE_WSS_STREAMING_PORT_SERVER, False);
-    ASSERT_FALSE(config.getProperty(PROPERTY_ENABLE_MTLS_SERVER).getVisible());
-
-    config.setPropertyValue(PROPERTY_ENABLE_WSS_STREAMING_PORT_SERVER, True);
-    ASSERT_TRUE(config.getProperty(PROPERTY_ENABLE_MTLS_SERVER).getVisible());
-
-    config.setPropertyValue(PROPERTY_ENABLE_WSS_STREAMING_PORT_SERVER, True);
-    config.setPropertyValue(PROPERTY_ENABLE_MTLS_SERVER, True);
-    ASSERT_TRUE(config.getProperty(PROPERTY_WSS_CA_CERT_FILE_PATH_SERVER).getVisible());
-
-    config.setPropertyValue(PROPERTY_ENABLE_MTLS_SERVER, False);
-    ASSERT_FALSE(config.getProperty(PROPERTY_WSS_CA_CERT_FILE_PATH_SERVER).getVisible());
-
-    config.setPropertyValue(PROPERTY_ENABLE_MTLS_SERVER, True);
-    config.setPropertyValue(PROPERTY_ENABLE_WSS_STREAMING_PORT_SERVER, False);
-    ASSERT_FALSE(config.getProperty(PROPERTY_WSS_CA_CERT_FILE_PATH_SERVER).getVisible());
-#endif
 
 #endif
 }

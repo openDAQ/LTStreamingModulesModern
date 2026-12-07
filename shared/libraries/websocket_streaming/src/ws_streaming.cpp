@@ -63,46 +63,6 @@ bool isTlsRejection(bool isSecureChannel, const boost::system::error_code& ec)
         || ec == boost::asio::ssl::error::stream_truncated;
 }
 
-#ifndef LT_STREAMING_TLS_WITHOUT_SIGN
-
-void addCertificateProperties(const PropertyObjectPtr& defaultConfig)
-{
-    {
-        auto builder = BoolPropertyBuilder(PROPERTY_VERIFY_SERVER_CERT_CLIENT, DEFAULT_VERIFY_SERVER_CERT);
-        defaultConfig.addProperty(builder.build());
-    }
-
-    const auto verifyingServer = std::string("$") + PROPERTY_VERIFY_SERVER_CERT_CLIENT + " == 1";
-    const auto verifyingServerWithMtls =
-        "(" + verifyingServer + ") && ($" + PROPERTY_ENABLE_MTLS_CLIENT + " == 1)";
-
-    {
-        auto builder = BoolPropertyBuilder(PROPERTY_ENABLE_MTLS_CLIENT, DEFAULT_ENABLE_MTLS)
-                           .setVisible(EvalValue(verifyingServer));
-        defaultConfig.addProperty(builder.build());
-    }
-
-    {
-        auto builder = StringPropertyBuilder(PROPERTY_WSS_CERT_FILE_PATH_CLIENT, DEFAULT_WSS_CERT_FILE_PATH)
-                           .setVisible(EvalValue(verifyingServerWithMtls));
-        defaultConfig.addProperty(builder.build());
-    }
-
-    {
-        auto builder = StringPropertyBuilder(PROPERTY_WSS_KEY_FILE_PATH_CLIENT, DEFAULT_WSS_KEY_FILE_PATH)
-                           .setVisible(EvalValue(verifyingServerWithMtls));
-        defaultConfig.addProperty(builder.build());
-    }
-
-    {
-        auto builder = StringPropertyBuilder(PROPERTY_WSS_CA_CERT_FILE_PATH_CLIENT, DEFAULT_WSS_CA_CERT_FILE_PATH)
-                           .setVisible(EvalValue(verifyingServer));
-        defaultConfig.addProperty(builder.build());
-    }
-}
-
-#endif
-
 }
 
 #endif
@@ -155,64 +115,18 @@ WsStreaming::WsStreaming(
     {
         LOG_I("Secure channel requested, enabling TLS");
 
-#ifdef LT_STREAMING_TLS_WITHOUT_SIGN
-        const bool verifyServer = false;
-#else
-        const bool verifyServer = (effectiveConfig.getPropertyValue(PROPERTY_VERIFY_SERVER_CERT_CLIENT).asPtr<IBoolean>() == True);
-#endif
+        // The client has no certificate settings: it accepts any server certificate and presents none
+        LOG_W("Server certificate verification is disabled: the connection is encrypted, but the server "
+              "is not authenticated. Your connection is vulnerable to man-in-the-middle attacks.");
 
-        if (!verifyServer)
+        try
         {
-            LOG_W("Server certificate verification is disabled: the connection is encrypted, but the server "
-                  "is not authenticated. Your connection is vulnerable to man-in-the-middle attacks.");
-
-            try
-            {
-                wsClient.enable_tls_without_verification();
-            }
-            catch (const std::exception& e)
-            {
-                DAQ_THROW_EXCEPTION(InvalidParameterException, "Cannot enable TLS: {}", e.what());
-            }
+            wsClient.enable_tls_without_verification();
         }
-#ifndef LT_STREAMING_TLS_WITHOUT_SIGN
-        else
+        catch (const std::exception& e)
         {
-            std::string certFilePath;
-            std::string keyFilePath;
-            std::string caCertFilePath;
-            if (effectiveConfig.getPropertyValue(PROPERTY_ENABLE_MTLS_CLIENT).asPtr<IBoolean>() == True)
-            {
-                certFilePath = effectiveConfig.getPropertyValue(PROPERTY_WSS_CERT_FILE_PATH_CLIENT).asPtr<IString>().toStdString();
-                keyFilePath = effectiveConfig.getPropertyValue(PROPERTY_WSS_KEY_FILE_PATH_CLIENT).asPtr<IString>().toStdString();
-
-                if (certFilePath.empty() || keyFilePath.empty())
-                    DAQ_THROW_EXCEPTION(InvalidParameterException, "TLS certificate or key file path is not configured");
-
-                LOG_I("mTLS enabled, using cert file: \'{}\' and key file: \'{}\'", certFilePath, keyFilePath);
-            }
-            else
-            {
-                LOG_I("mTLS disabled");
-            }
-
-            caCertFilePath = effectiveConfig.getPropertyValue(PROPERTY_WSS_CA_CERT_FILE_PATH_CLIENT).asPtr<IString>().toStdString();
-            if (caCertFilePath.empty())
-                DAQ_THROW_EXCEPTION(InvalidParameterException, "TLS CA certificate file path is not configured");
-
-            LOG_I("Using CA certificate file: \'{}\'", caCertFilePath);
-            LOG_I("Trying to load TLS secrets...");
-
-            try
-            {
-                wsClient.enable_tls(caCertFilePath, certFilePath, keyFilePath);
-            }
-            catch (const std::exception& e)
-            {
-                DAQ_THROW_EXCEPTION(InvalidParameterException, "Cannot load the TLS secrets: {}", e.what());
-            }
+            DAQ_THROW_EXCEPTION(InvalidParameterException, "Cannot enable TLS: {}", e.what());
         }
-#endif
     }
 
 #endif
@@ -240,31 +154,24 @@ void WsStreaming::connect()
 
 #if DAQMODULES_LT_STREAMING_ENABLE_TLS
 
-#ifdef LT_STREAMING_TLS_WITHOUT_SIGN
-        // This build has no certificate settings to point at: it trusts any server and sends no certificate
-        const char* const handshakeHint = "The server may require a client certificate, which this build does not send";
-        const char* const rejectionHint = "This usually means the server requires a client certificate, which this build does not send";
-#else
-        const char* const handshakeHint =
-            "Check the server certificate and the configured CA certificate, and the client certificate if mutual TLS is enabled";
-        const char* const rejectionHint = "This usually means the server rejected the client certificate";
-#endif
-
         // A failure raised by the TLS layer means the peer was reached but not trusted.
-        // That is an authentication problem.
+        // That is an authentication problem. The client trusts any server and sends no certificate,
+        // so the likely cause is a server which asks for a client certificate.
         if (ec.category() == boost::asio::error::get_ssl_category())
         {
             DAQ_THROW_EXCEPTION(AuthenticationFailedException,
-                "TLS handshake with {} failed: {}. {}",
-                connectionString.toStdString(), ec.message(), handshakeHint);
+                "TLS handshake with {} failed: {}. The server may require a client certificate, "
+                "which this client does not send",
+                connectionString.toStdString(), ec.message());
         }
 
         if (isTlsRejection(isSecureChannel, ec))
         {
             DAQ_THROW_EXCEPTION(AuthenticationFailedException,
                 "Failed to connect to {}: the peer closed the TLS connection during or right after "
-                "the handshake ({}). {}",
-                connectionString.toStdString(), ec.message(), rejectionHint);
+                "the handshake ({}). This usually means the server requires a client certificate, "
+                "which this client does not send",
+                connectionString.toStdString(), ec.message());
         }
 
 #endif
@@ -342,10 +249,6 @@ PropertyObjectPtr WsStreaming::createDefaultConfig()
                         .setMinValue(1)
                         .setMaxValue(65535)
                         .build());
-
-#if DAQMODULES_LT_STREAMING_ENABLE_TLS && !defined(LT_STREAMING_TLS_WITHOUT_SIGN)
-    addCertificateProperties(obj);
-#endif
 
     return obj;
 }
