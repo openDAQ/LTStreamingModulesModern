@@ -60,6 +60,22 @@ public:
         return OPENDAQ_SUCCESS;
     }
 
+    std::vector<std::string> serviceNames() const
+    {
+        std::vector<std::string> names;
+        for (const auto& [_, config] : registered)
+            names.push_back(config.getPropertyValue("ServiceName"));
+        return names;
+    }
+
+    PropertyObjectPtr service(const std::string& serviceName) const
+    {
+        for (const auto& [_, config] : registered)
+            if (config.getPropertyValue("ServiceName") == serviceName)
+                return config;
+        return nullptr;
+    }
+
     std::vector<std::pair<StringPtr, PropertyObjectPtr>> registered;
     std::vector<StringPtr> unregistered;
 };
@@ -522,14 +538,14 @@ TEST_F(LtStreamingTlsTest, DiscoveryConfigsWsOnly)
     auto server = instance.addServer(SERVER_TYPE_ID, insecureServerConfig(instance, 7640));
     server.enableDiscovery();
 
-    ASSERT_EQ(discoveryServer->registered.size(), 1u);
-    ASSERT_EQ(discoveryServer->registered[0].first, SERVER_TYPE_ID);
-
-    const auto config = discoveryServer->registered[0].second;
-    ASSERT_EQ(config.getPropertyValue("ServiceName"), CONST_LT_SERVICE_NAME);
-    ASSERT_EQ(config.getPropertyValue("ServiceCap"), CONST_SERVICE_CAPABILITY);
-    ASSERT_EQ(config.getPropertyValue("Port"), 7640);
-    ASSERT_EQ(config.getPropertyValue("Path"), "/");
+    ASSERT_EQ(discoveryServer->serviceNames(), (std::vector<std::string>{CONST_LT_SERVICE_NAME, CONST_LT_WS_SERVICE_NAME}));
+    for (const auto& [id, config] : discoveryServer->registered)
+    {
+        ASSERT_EQ(id, SERVER_TYPE_ID);
+        ASSERT_EQ(config.getPropertyValue("ServiceCap"), CONST_SERVICE_CAPABILITY);
+        ASSERT_EQ(config.getPropertyValue("Port"), 7640);
+        ASSERT_EQ(config.getPropertyValue("Path"), "/");
+    }
 }
 
 TEST_F(LtStreamingTlsTest, DiscoveryConfigsWssOnly)
@@ -539,15 +555,14 @@ TEST_F(LtStreamingTlsTest, DiscoveryConfigsWssOnly)
     auto server = instance.addServer(SERVER_TYPE_ID, secureServerConfig(instance, 7641));
     server.enableDiscovery();
 
-    ASSERT_EQ(discoveryServer->registered.size(), 1u);
+    ASSERT_EQ(discoveryServer->serviceNames(), std::vector<std::string>{CONST_LT_WSS_SERVICE_NAME});
 
     const auto config = discoveryServer->registered[0].second;
-    ASSERT_EQ(config.getPropertyValue("ServiceName"), CONST_LT_SERVICE_NAME);
     ASSERT_EQ(config.getPropertyValue("ServiceCap"), CONST_SERVICE_CAPABILITY);
     ASSERT_EQ(config.getPropertyValue("Port"), 7641);
 }
 
-TEST_F(LtStreamingTlsTest, DiscoveryConfigsAnnounceBothChannelsAsOneService)
+TEST_F(LtStreamingTlsTest, DiscoveryConfigsAnnounceAServicePerChannel)
 {
     CapturingDiscoveryServer* discoveryServer = nullptr;
     auto instance = createServerInstanceWithDiscovery(&discoveryServer);
@@ -558,12 +573,13 @@ TEST_F(LtStreamingTlsTest, DiscoveryConfigsAnnounceBothChannelsAsOneService)
     auto server = instance.addServer(SERVER_TYPE_ID, config);
     server.enableDiscovery();
 
-    ASSERT_EQ(discoveryServer->registered.size(), 1u);
-
-    const auto announced = discoveryServer->registered[0].second;
-    ASSERT_EQ(announced.getPropertyValue("ServiceName"), CONST_LT_SERVICE_NAME);
-    ASSERT_EQ(announced.getPropertyValue("Port"), 7642);
-    ASSERT_EQ(announced.getPropertyValue("Path"), "/lt");
+    ASSERT_EQ(discoveryServer->serviceNames(),
+              (std::vector<std::string>{CONST_LT_SERVICE_NAME, CONST_LT_WS_SERVICE_NAME, CONST_LT_WSS_SERVICE_NAME}));
+    ASSERT_EQ(discoveryServer->service(CONST_LT_SERVICE_NAME).getPropertyValue("Port"), 7642);
+    ASSERT_EQ(discoveryServer->service(CONST_LT_WS_SERVICE_NAME).getPropertyValue("Port"), 7642);
+    ASSERT_EQ(discoveryServer->service(CONST_LT_WSS_SERVICE_NAME).getPropertyValue("Port"), 7643);
+    for (const auto& [_, announced] : discoveryServer->registered)
+        ASSERT_EQ(announced.getPropertyValue("Path"), "/lt");
 
     server.disableDiscovery();
     ASSERT_EQ(discoveryServer->unregistered.size(), 1u);
