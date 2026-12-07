@@ -586,6 +586,65 @@ TEST_F(LtStreamingTlsTest, DiscoveryConfigsAnnounceAServicePerChannel)
     ASSERT_EQ(discoveryServer->unregistered[0], SERVER_TYPE_ID);
 }
 
+TEST_F(LtStreamingTlsTest, DiscoveredChannelsInTypeOrder)
+{
+    auto rootInfo = DeviceInfo("");
+    rootInfo.setManufacturer("LtDiscoveryMan");
+    rootInfo.setSerialNumber("LtDiscoveryBothChannels");
+    auto server = InstanceBuilder().setModulePath(".").addDiscoveryServer("mdns").setDefaultRootDeviceInfo(rootInfo).build();
+    auto config = bothChannelsServerConfig(server, 7644, 7645);
+    server.addServer(SERVER_TYPE_ID, config).enableDiscovery();
+
+    auto client = createClientInstance();
+    DeviceInfoPtr discovered;
+    for (const auto& info : client.getAvailableDevices())
+        if (info.getConnectionString() == "daq://LtDiscoveryMan_LtDiscoveryBothChannels")
+            discovered = info;
+    ASSERT_TRUE(discovered.assigned());
+
+    const auto capability = discovered.getServerCapability(CONST_LT_STREAMING_ID);
+    const auto options = capability.getAvailableTransportOptions();
+    ASSERT_EQ(options.getKeyList(), client.getAvailableDeviceTypes().get(DEVICE_TYPE_ID).getAvailableTransportOptions().getKeyList());
+    ASSERT_EQ(options.getKeyList(), List<IString>(CONST_LT_TRANSPORT_WS, CONST_LT_TRANSPORT_WSS));
+    ASSERT_EQ(options.get(CONST_LT_TRANSPORT_WS).getPort(), 7644);
+    ASSERT_EQ(options.get(CONST_LT_TRANSPORT_WSS).getPort(), 7645);
+    ASSERT_EQ(options.get(CONST_LT_TRANSPORT_WSS).getSecurityMode(), SecurityMode::Encrypted);
+    ASSERT_EQ(capability.getPort(), 7644);
+}
+
+TEST_F(LtStreamingTlsTest, DiscoveredLegacyWsServiceIsWs)
+{
+    auto rootInfo = DeviceInfo("");
+    rootInfo.setManufacturer("LtDiscoveryMan");
+    rootInfo.setSerialNumber("LtDiscoveryLegacyWs");
+    auto server = InstanceBuilder().setModulePath(".").addDiscoveryServer("mdns").setDefaultRootDeviceInfo(rootInfo).build();
+    server.addServer(SERVER_TYPE_ID, insecureServerConfig(server, 7647));
+
+    // A device older than openDAQ 3.0 announces only this service
+    auto legacyService = PropertyObject();
+    legacyService.addProperty(StringProperty("ServiceName", CONST_WS_SERVICE_NAME));
+    legacyService.addProperty(StringProperty("ServiceCap", CONST_SERVICE_CAPABILITY));
+    legacyService.addProperty(StringProperty("Path", "/"));
+    legacyService.addProperty(IntProperty("Port", 7647));
+    server.getContext().getDiscoveryServers().get("mdns").asPtr<IDiscoveryServer>().registerService("legacy", legacyService, server.getInfo());
+
+    auto client = createClientInstance();
+    DeviceInfoPtr discovered;
+    for (const auto& info : client.getAvailableDevices())
+        if (info.getConnectionString() == "daq://LtDiscoveryMan_LtDiscoveryLegacyWs")
+            discovered = info;
+    ASSERT_TRUE(discovered.assigned());
+
+    const auto capability = discovered.getServerCapability(CONST_LT_STREAMING_ID);
+    const auto options = capability.getAvailableTransportOptions();
+    ASSERT_EQ(options.getKeyList(), List<IString>(CONST_LT_TRANSPORT_WS));
+    ASSERT_EQ(options.get(CONST_LT_TRANSPORT_WS).getPort(), 7647);
+    ASSERT_EQ(capability.getPort(), 7647);
+
+    auto device = client.addDevice(discovered.getConnectionString());
+    ASSERT_TRUE(device.assigned());
+}
+
 TEST_F(LtStreamingTlsTest, StopAfterRootDeviceRemovedDoesNotThrow)
 {
     auto instance = createServerInstanceWithDevice();

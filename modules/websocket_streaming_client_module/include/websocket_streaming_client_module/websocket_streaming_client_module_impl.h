@@ -18,6 +18,7 @@
 #include <websocket_streaming_client_module/common.h>
 #include <opendaq/module_impl.h>
 #include <daq_discovery/daq_discovery_client.h>
+#include <vector>
 
 class WebsocketStreamingClientModuleTest;
 
@@ -57,7 +58,9 @@ private:
                                                                       const PropertyObjectPtr& config,
                                                                       ConnectionParameters* outParams = nullptr);
     DAQ_WS_STREAM_CL_MODULE_API static StringPtr formNewStyleConnectionString(const StringPtr& connectionString);
-    DAQ_WS_STREAM_CL_MODULE_API static DeviceInfoPtr populateDiscoveredDevice(const discovery::MdnsDiscoveredDevice& discoveredDevice);
+    using DiscoveredServices = std::vector<discovery::MdnsDiscoveredDevice>;
+    DAQ_WS_STREAM_CL_MODULE_API static std::vector<DiscoveredServices> groupByDevice(const DiscoveredServices& services);
+    DAQ_WS_STREAM_CL_MODULE_API static DeviceInfoPtr populateDiscoveredDevice(const DiscoveredServices& services);
     DAQ_WS_STREAM_CL_MODULE_API static bool isSupportedServiceName(const std::string& serviceName);
 
     std::mutex sync;
