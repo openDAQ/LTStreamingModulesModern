@@ -260,11 +260,7 @@ TEST_F(WebsocketStreamingClientModuleTest, DefaultStreamingConfig)
     auto config = type.createDefaultConfig();
     ASSERT_TRUE(config.assigned());
 
-#if DAQMODULES_LT_STREAMING_ENABLE_TLS && !defined(LT_STREAMING_TLS_WITHOUT_SIGN)
-    ASSERT_EQ(config.getAllProperties().getCount(), 7u);
-#else
     ASSERT_EQ(config.getAllProperties().getCount(), 2u);
-#endif
 
     const auto option = config.getProperty(TransportOptionConfigProperty);
     ASSERT_EQ(option.getValueType(), CoreType::ctString);
@@ -286,10 +282,8 @@ TEST_F(WebsocketStreamingClientModuleTest, DefaultStreamingConfig)
 TEST_F(WebsocketStreamingClientModuleTest, TypesListTransportOptions)
 {
     // Ports and security modes are checked once, on the server type: all the types list the same options
-#if DAQMODULES_LT_STREAMING_ENABLE_TLS && defined(LT_STREAMING_TLS_WITHOUT_SIGN)
+#if DAQMODULES_LT_STREAMING_ENABLE_TLS
     const std::vector<std::string> expected{CONST_LT_TRANSPORT_WS, CONST_LT_TRANSPORT_WSS};
-#elif DAQMODULES_LT_STREAMING_ENABLE_TLS
-    const std::vector<std::string> expected{CONST_LT_TRANSPORT_WS, CONST_LT_TRANSPORT_WSS, CONST_LT_TRANSPORT_WSS_MTLS};
 #else
     const std::vector<std::string> expected{CONST_LT_TRANSPORT_WS};
 #endif

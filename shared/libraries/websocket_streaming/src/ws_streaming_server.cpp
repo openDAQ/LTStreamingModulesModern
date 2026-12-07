@@ -122,14 +122,6 @@ PropertyObjectPtr WsStreamingServer::createDefaultConfig()
         defaultConfig.addProperty(builder.build());
     }
 
-#ifndef LT_STREAMING_TLS_WITHOUT_SIGN
-    {
-        auto builder = BoolPropertyBuilder(PROPERTY_ENABLE_MTLS_SERVER, DEFAULT_ENABLE_MTLS)
-                           .setVisible(EvalValue(std::string("$") + PROPERTY_ENABLE_WSS_STREAMING_PORT_SERVER + " == 1"));
-        defaultConfig.addProperty(builder.build());
-    }
-#endif
-
     {
         auto builder = IntPropertyBuilder(PROPERTY_WSS_STREAMING_PORT_SERVER, DEFAULT_WSS_STREAMING_PORT)
                            .setMinValue(minPortValue)
@@ -149,15 +141,6 @@ PropertyObjectPtr WsStreamingServer::createDefaultConfig()
                            .setVisible(EvalValue(std::string("$") + PROPERTY_ENABLE_WSS_STREAMING_PORT_SERVER + " == 1"));
         defaultConfig.addProperty(builder.build());
     }
-
-#ifndef LT_STREAMING_TLS_WITHOUT_SIGN
-    {
-        auto builder = StringPropertyBuilder(PROPERTY_WSS_CA_CERT_FILE_PATH_SERVER, DEFAULT_WSS_CA_CERT_FILE_PATH)
-                           .setVisible(EvalValue(std::string("($") + PROPERTY_ENABLE_WSS_STREAMING_PORT_SERVER + " == 1) && ($" +
-                                                 PROPERTY_ENABLE_MTLS_SERVER + " == 1)"));
-        defaultConfig.addProperty(builder.build());
-    }
-#endif
 
 #endif
 
@@ -241,19 +224,6 @@ WsStreamingServer::WsStreamingServer(
 
     if (_wss_channel_enabled)
     {
-        // An empty CA file is how the listener is told not to ask clients for a certificate
-        std::string ca_cert;
-#ifndef LT_STREAMING_TLS_WITHOUT_SIGN
-        _mtls_enabled = (this->config.getPropertyValue(PROPERTY_ENABLE_MTLS_SERVER).asPtr<IBoolean>().getValue(False) == True);
-        if (_mtls_enabled)
-        {
-            ca_cert = this->config.getPropertyValue(PROPERTY_WSS_CA_CERT_FILE_PATH_SERVER).asPtr<IString>().toStdString();
-            if (ca_cert.empty())
-            {
-                DAQ_THROW_EXCEPTION(InvalidParameterException, "Mutual TLS is enabled but no CA certificate file path is configured");
-            }
-        }
-#endif
         std::string server_cert = this->config.getPropertyValue(PROPERTY_WSS_CERT_FILE_PATH_SERVER).asPtr<IString>().toStdString();
         std::string server_key = this->config.getPropertyValue(PROPERTY_WSS_KEY_FILE_PATH_SERVER).asPtr<IString>().toStdString();
 
@@ -266,7 +236,8 @@ WsStreamingServer::WsStreamingServer(
 
         try
         {
-            _server.add_tls_listener(_wss_port, server_cert, server_key, ca_cert);
+            // An empty CA file is how the listener is told not to ask clients for a certificate
+            _server.add_tls_listener(_wss_port, server_cert, server_key, {});
         }
         catch (const std::exception& e)
         {
@@ -395,11 +366,7 @@ void WsStreamingServer::addCapability()
     if (_ws_channel_enabled)
         transportOptions.set(CONST_LT_TRANSPORT_WS, LtTransportOption(CONST_LT_TRANSPORT_WS, _ws_port));
     if (_wss_channel_enabled)
-    {
-        // The TLS listener either asks every client for a certificate or none, so it serves one of the two options
-        const auto tlsOptionId = _mtls_enabled ? CONST_LT_TRANSPORT_WSS_MTLS : CONST_LT_TRANSPORT_WSS;
-        transportOptions.set(tlsOptionId, LtTransportOption(tlsOptionId, _wss_port));
-    }
+        transportOptions.set(CONST_LT_TRANSPORT_WSS, LtTransportOption(CONST_LT_TRANSPORT_WSS, _wss_port));
 
     auto cap = ServerCapability(CONST_LT_STREAMING_ID, CONST_LT_STREAMING_ID, ProtocolType::Streaming);
     cap.setPrefix(CONST_LT_STREAMING_PREFIX);

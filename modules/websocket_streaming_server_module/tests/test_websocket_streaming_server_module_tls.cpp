@@ -3,23 +3,6 @@
 
 #include "test_websocket_streaming_server_module.h"
 
-#ifndef LT_STREAMING_TLS_WITHOUT_SIGN
-TEST_F(WsStreamingServerModuleTest, CreateServerRejectsMtlsWithoutCa)
-{
-    const auto instance = Instance();
-    auto module = CreateModule(instance.getContext());
-
-    auto config = module.getAvailableServerTypes().get("OpenDAQLTStreaming").createDefaultConfig();
-    config.setPropertyValue(PROPERTY_ENABLE_WS_STREAMING_PORT_SERVER, False);
-    config.setPropertyValue(PROPERTY_ENABLE_WS_CONTROL_PORT_SERVER, False);
-    config.setPropertyValue(PROPERTY_ENABLE_WSS_STREAMING_PORT_SERVER, True);
-
-    ASSERT_THROW_MSG(module.createServer("OpenDAQLTStreaming", instance.getRootDevice(), config),
-                     InvalidParameterException,
-                     "Mutual TLS is enabled but no CA certificate file path is configured");
-}
-#endif
-
 TEST_F(WsStreamingServerModuleTest, CreateServerRejectsEmptyCertificatePath)
 {
     const auto instance = Instance();
@@ -29,9 +12,6 @@ TEST_F(WsStreamingServerModuleTest, CreateServerRejectsEmptyCertificatePath)
     config.setPropertyValue(PROPERTY_ENABLE_WS_STREAMING_PORT_SERVER, False);
     config.setPropertyValue(PROPERTY_ENABLE_WS_CONTROL_PORT_SERVER, False);
     config.setPropertyValue(PROPERTY_ENABLE_WSS_STREAMING_PORT_SERVER, True);
-#ifndef LT_STREAMING_TLS_WITHOUT_SIGN
-    config.setPropertyValue(PROPERTY_ENABLE_MTLS_SERVER, False);
-#endif
     config.setPropertyValue(PROPERTY_WSS_KEY_FILE_PATH_SERVER, "some-key.pem");
 
     ASSERT_THROW_MSG(module.createServer("OpenDAQLTStreaming", instance.getRootDevice(), config),
@@ -48,9 +28,6 @@ TEST_F(WsStreamingServerModuleTest, CreateServerRejectsEmptyKeyPath)
     config.setPropertyValue(PROPERTY_ENABLE_WS_STREAMING_PORT_SERVER, False);
     config.setPropertyValue(PROPERTY_ENABLE_WS_CONTROL_PORT_SERVER, False);
     config.setPropertyValue(PROPERTY_ENABLE_WSS_STREAMING_PORT_SERVER, True);
-#ifndef LT_STREAMING_TLS_WITHOUT_SIGN
-    config.setPropertyValue(PROPERTY_ENABLE_MTLS_SERVER, False);
-#endif
     config.setPropertyValue(PROPERTY_WSS_CERT_FILE_PATH_SERVER, "some-cert.pem");
 
     ASSERT_THROW_MSG(module.createServer("OpenDAQLTStreaming", instance.getRootDevice(), config),
