@@ -19,27 +19,27 @@ static constexpr const char* CONST_LT_TRANSPORT_WSS = "wss";
 static constexpr const char* CONST_LT_STREAMING_ID = "OpenDAQLTStreaming";
 static constexpr const char* CONST_LT_STREAMING_SERVER_ID = "OpenDAQLTStreaming";
 
-static constexpr const char* PROPERTY_ENABLE_WS_STREAMING_PORT_SERVER = "EnableStreamingPort";
+static constexpr const char* PROPERTY_ENABLE_PLAIN_TRANSPORT_SERVER = "EnablePlainTransport";
 static constexpr const char* PROPERTY_ENABLE_WS_CONTROL_PORT_SERVER = "EnableControlPort";
-static constexpr const char* PROPERTY_ENABLE_WSS_STREAMING_PORT_SERVER = "EnableTlsStreamingPort";
+static constexpr const char* PROPERTY_ENABLE_TLS_TRANSPORT_SERVER = "EnableTlsTransport";
 static constexpr const char* PROPERTY_WS_STREAMING_PORT_SERVER = "WebsocketStreamingPort";
 static constexpr const char* PROPERTY_WS_CONTROL_PORT_SERVER = "WebsocketControlPort";
 static constexpr const char* PROPERTY_WSS_STREAMING_PORT_SERVER = "TlsWebsocketStreamingPort";
-static constexpr const char* PROPERTY_WSS_CERT_FILE_PATH_SERVER = "CertificateFilePath";
-static constexpr const char* PROPERTY_WSS_KEY_FILE_PATH_SERVER = "KeyFilePath";
+static constexpr const char* PROPERTY_TLS_CERTIFICATE_PATH_SERVER = "TlsCertificatePath";
+static constexpr const char* PROPERTY_TLS_PRIVATE_KEY_PATH_SERVER = "TlsPrivateKeyPath";
 static constexpr const char* PROPERTY_PATH_SERVER = "Path";
 
 static constexpr const char* PROPERTY_WS_STREAMING_PORT_CLIENT = "Port";            // to not break existing configs this property is named "Port" instead of "WebsocketStreamingPort"
 
 
-static constexpr bool DEFAULT_ENABLE_WS_STREAMING_PORT = true;
+static constexpr bool DEFAULT_ENABLE_PLAIN_TRANSPORT = true;
 static constexpr bool DEFAULT_ENABLE_WS_CONTROL_PORT = true;
-static constexpr bool DEFAULT_ENABLE_WSS_STREAMING_PORT = false;
+static constexpr bool DEFAULT_ENABLE_TLS_TRANSPORT = false;
 static constexpr std::uint16_t DEFAULT_WS_STREAMING_PORT = 7414;
 static constexpr std::uint16_t DEFAULT_WS_CONTROL_PORT = 7438;
 static constexpr std::uint16_t DEFAULT_WSS_STREAMING_PORT = 7415;
-static constexpr const char* DEFAULT_WSS_CERT_FILE_PATH = "";
-static constexpr const char* DEFAULT_WSS_KEY_FILE_PATH = "";
+static constexpr const char* DEFAULT_TLS_CERTIFICATE_PATH = "";
+static constexpr const char* DEFAULT_TLS_PRIVATE_KEY_PATH = "";
 
 
 END_NAMESPACE_OPENDAQ_WEBSOCKET_STREAMING
