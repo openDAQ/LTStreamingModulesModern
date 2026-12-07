@@ -68,6 +68,7 @@ class WsStreamingServer : public Server
     protected:
 
         ListPtr<IPropertyObject> getDiscoveryConfigs() override;
+        PropertyObjectPtr createDiscoveryConfig(const char* serviceName, Int port) const;
 
         void onStopServer() override;
 
@@ -145,8 +146,7 @@ class WsStreamingServer : public Server
         Int _wss_port{0};
         std::string _path;
         bool _ws_channel_enabled{false};
-        // Stays false in a build without the TLS channel: nothing ever sets it, so every
-        // `if (_wss_channel_enabled)` below is dead code the compiler drops.
+        // Set only in a build with the TLS channel, so every branch on it never runs without TLS
         bool _wss_channel_enabled{false};
         bool _capability_added{false};
 
