@@ -1,6 +1,7 @@
 ## Features
 
 - [#40](https://github.com/openDAQ/LTStreamingModulesModern/pull/40) Select the TLS channel through the `wss` transport option of the one LT protocol (openDAQ #1391), as the native modules do; the separate `OpenDAQLTStreamingSecure` protocol, `daq.lts://` and the `_streaming-lts` mDNS service are removed. The TLS channel authenticates neither side: the client does not verify the server certificate and presents none, and the server does not ask for a client certificate. Their settings are removed: `VerifyServerCertificate`, `EnableMutualTls`, `CertificateFilePath`, `KeyFilePath` and `CaCertificateFilePath` of the client, and `EnableMutualTls` and `CaCertificateFilePath` of the server. Server settings are renamed as in the native server: `EnableStreamingPort` to `EnablePlainTransport`, `EnableTlsStreamingPort` to `EnableTlsTransport`, `CertificateFilePath` to `TlsCertificatePath` and `KeyFilePath` to `TlsPrivateKeyPath`.
+- [#41](https://github.com/openDAQ/LTStreamingModulesModern/pull/41) Announce each LT channel as its own mDNS service, `_opendaq-lt-ws` and `_opendaq-lt-wss`, and discover them as the `ws` and `wss` transport options of one device; the ws channel is still announced as the legacy `_streaming-lt`, and the client still discovers the legacy `_streaming-lt` and `_streaming-ws`. A later release stops announcing `_streaming-lt`.
 
 ## Bug fixes
 
