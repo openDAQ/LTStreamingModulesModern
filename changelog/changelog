@@ -22,6 +22,7 @@
 
 ## Misc
 
+- [#XXXX](https://github.com/openDAQ/LTStreamingModulesModern/pull/XXXX) Bump ws-streaming to v3.2.2, which no longer terminates the process on an HTTP body that is not UTF-8, a command interface request whose params are not an object, or JSON or MessagePack input nested deeper than 64 levels.
 - [#36](https://github.com/openDAQ/LTStreamingModulesModern/pull/36) Bump ws-streaming to v3.2.1, which sends each HTTP command-interface request once and one at a time with a bounded connect, and keeps announcing signals past a client whose write fails.
 - [#35](https://github.com/openDAQ/LTStreamingModulesModern/pull/35) Bump ws-streaming to v3.1.3, which takes a time signal's origin from `absoluteReference` (LT streaming specification) when the device sends no `origin`, and no longer reads the specification's `linear.start` as a rule start.
 - [#16](https://github.com/openDAQ/LTStreamingModulesModern/pull/16) Bump ws-streaming to v3.1.1, fixing warnings-as-errors builds (GCC `-Werror=reorder`, MSVC `/WX` C5038).
