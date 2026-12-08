@@ -2,6 +2,7 @@
 
 ## Bug fixes
 
+- [#XXXX](https://github.com/openDAQ/LTStreamingModulesModern/pull/XXXX) Publish the status signals that the T100 and the digiBOX stream with each value signal without advertising them, as constant-rule signals on the value signal's domain signal; reading one subscribes its value signal on the device.
 - [#36](https://github.com/openDAQ/LTStreamingModulesModern/pull/36) Release the metadata-fetch subscription when a signal is published, and link a value signal to a domain signal published after it, replacing the fetch retry, the publication deferral and the subscription hand-over of #16 and #19; fixes data that stopped after readers were recreated on the digiBOX, the T100 and the FusionLN.
 - [#36](https://github.com/openDAQ/LTStreamingModulesModern/pull/36) Run subscribe and unsubscribe requests in the order openDAQ makes them, and pass data to a reader only after the device acknowledges the latest subscribe, fixing a gap in the domain values when a reader subscribes again.
 - [#36](https://github.com/openDAQ/LTStreamingModulesModern/pull/36) Hold a subscribe until the device acknowledges the unsubscribe it is still running, fixing subscribes that the T100 dropped when a reader was recreated.
