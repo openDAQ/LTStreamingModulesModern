@@ -220,9 +220,10 @@ class WsStreaming : public Streaming
             const void *data,
             std::size_t size);
 
-        /*! @brief Sends a status signal's packet for a block of its owner's samples: the first value and the changes after it. */
+        /*! @brief Sends a constant-rule signal's packet for a block of samples that source got: the first value and the changes after it. */
         void sendStatusPacket(
             WsStreamingRemoteSignalEntry& status,
+            const std::shared_ptr<WsStreamingRemoteSignalEntry>& source,
             const DataPacketPtr& domainPacket,
             std::int64_t domainValue,
             std::size_t sampleCount);

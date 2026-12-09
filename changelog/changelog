@@ -2,6 +2,8 @@
 
 ## Bug fixes
 
+- [#XXXX](https://github.com/openDAQ/LTStreamingModulesModern/pull/XXXX) Send each value of a constant-rule signal from the LT server with the value indices of the first and the last sample it holds for, so that a client reads the signal without any other signal of its table.
+- [#XXXX](https://github.com/openDAQ/LTStreamingModulesModern/pull/XXXX) Read a constant-rule signal that a device advertises (HBK 3070, openDAQ LT servers up to 4.0) while another signal of its table is read: the device sends its values without a sample count, so the client gives it a packet for each block of samples that the other signal gets. Read on its own, such a signal gets no data.
 - [#XXXX](https://github.com/openDAQ/LTStreamingModulesModern/pull/XXXX) Publish the status signals that the T100 and the digiBOX stream with each value signal without advertising them, as constant-rule signals on the value signal's domain signal; reading one subscribes its value signal on the device.
 - [#36](https://github.com/openDAQ/LTStreamingModulesModern/pull/36) Release the metadata-fetch subscription when a signal is published, and link a value signal to a domain signal published after it, replacing the fetch retry, the publication deferral and the subscription hand-over of #16 and #19; fixes data that stopped after readers were recreated on the digiBOX, the T100 and the FusionLN.
 - [#36](https://github.com/openDAQ/LTStreamingModulesModern/pull/36) Run subscribe and unsubscribe requests in the order openDAQ makes them, and pass data to a reader only after the device acknowledges the latest subscribe, fixing a gap in the domain values when a reader subscribes again.
@@ -23,6 +25,7 @@
 
 ## Misc
 
+- [#XXXX](https://github.com/openDAQ/LTStreamingModulesModern/pull/XXXX) Bump ws-streaming to v3.3.0, which publishes a constant-rule value with the samples it holds for, reads the constant-rule data of the streaming protocol version 2.0 and of devices, and announces the streaming protocol version 2.1.0.
 - [#XXXX](https://github.com/openDAQ/LTStreamingModulesModern/pull/XXXX) Bump ws-streaming to v3.2.3, which parses a packet that a device cuts across two WebSocket messages instead of dropping it, masks the WebSocket frames that the client sends, sends a WebSocket ping every 20 s so that a proxy in front of a device does not close an idle stream, and reads bit field signals and constant-rule signals in the layout of the LT streaming specification.
 - [#XXXX](https://github.com/openDAQ/LTStreamingModulesModern/pull/XXXX) Bump ws-streaming to v3.2.2, which no longer terminates the process on an HTTP body that is not UTF-8, a command interface request whose params are not an object, or JSON or MessagePack input nested deeper than 64 levels.
 - [#36](https://github.com/openDAQ/LTStreamingModulesModern/pull/36) Bump ws-streaming to v3.2.1, which sends each HTTP command-interface request once and one at a time with a bounded connect, and keeps announcing signals past a client whose write fails.

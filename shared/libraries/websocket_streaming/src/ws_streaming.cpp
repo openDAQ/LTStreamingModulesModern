@@ -566,6 +566,8 @@ void WsStreaming::onRemoteSignalMetadataChanged(std::weak_ptr<WsStreamingRemoteS
     {
         entry->lastPacket = nullptr;
         entry->descriptor = metadataToDescriptor(entry->ptr->metadata());
+        if (!entry->statusValues.empty() && entry->statusValues.begin()->second.size() != entry->descriptor.getSampleSize())
+            entry->statusValues.clear();
         entry->domainEntry = resolveDomainEntry(entry);
 
         if (entry->domainEntry)
@@ -740,20 +742,38 @@ void WsStreaming::onRemoteSignalDataReceived(
     if (!entry)
         return;
 
-    // a status value holds from its domain value on and goes out with its owner's data; while nobody reads it, the latest is enough
-    if (entry->statusOf.lock())
+    // a constant-rule value without a sample count holds from its domain value on, and goes out with the data of its table
+    if (sampleCount == 0 && entry->ptr->metadata().rule() == wss::rule_types::constant_rule)
     {
+        // while nobody reads it the latest is enough; when no data of its table takes the values, the oldest go
         if (!entry->isSubscribed)
             entry->statusValues.clear();
+        else if (entry->statusValues.size() >= 1024)
+            entry->statusValues.erase(entry->statusValues.begin());
         entry->statusValues[domainValue].assign(static_cast<const std::uint8_t*>(data), static_cast<const std::uint8_t*>(data) + size);
+        if (entry->domainEntry)
+            entry->domainEntry->constants.insert(entry);
         return;
     }
 
     // readers get data once an ack follows openDAQ's latest subscribe, so the fetch's stream causes no gap; after back-to-back
     // requests that ack can be an earlier one's, which shows as one gap; domain signals, never subscribed by openDAQ, always pass
     const bool passes = entry->isDomain || (entry->isSubscribed && !entry->ackPending);
-    const bool statusPasses = entry->statusEntry && entry->statusEntry->isSubscribed && !entry->statusEntry->ackPending;
-    if (!entry->descriptor.assigned() || (!passes && !statusPasses))
+
+    // a constant-rule signal that is read gets a packet for each block of samples that a signal of its table gets
+    std::vector<std::shared_ptr<WsStreamingRemoteSignalEntry>> constants;
+    const auto add = [&](const std::shared_ptr<WsStreamingRemoteSignalEntry>& constant)
+    {
+        if (constant && constant->descriptor.assigned() && !constant->statusValues.empty() && constant->isSubscribed && !constant->ackPending)
+            constants.push_back(constant);
+    };
+    add(entry->statusEntry);
+    if (entry->domainEntry)
+        for (const auto& held : entry->domainEntry->constants)
+            if (const auto constant = held.lock(); constant != entry->statusEntry && constant && constant->domainEntry == entry->domainEntry)
+                add(constant);
+
+    if (!entry->descriptor.assigned() || (!passes && constants.empty()))
         return;
 
     DataPacketPtr domainPacket;
@@ -767,7 +787,8 @@ void WsStreaming::onRemoteSignalDataReceived(
             && (
                 !entry->domainEntry->lastPacket.assigned()
                 || !entry->domainEntry->lastPacket.getOffset().assigned()
-                || entry->domainEntry->lastPacket.getOffset() != domainValue))
+                || entry->domainEntry->lastPacket.getOffset() != domainValue
+                || entry->domainEntry->lastPacket.getSampleCount() != sampleCount))
         {
             domainPacket = DataPacket(
                 entry->domainEntry->descriptor,
@@ -784,12 +805,17 @@ void WsStreaming::onRemoteSignalDataReceived(
         }
     }
 
-    if (statusPasses && domainPacket.assigned())
-        sendStatusPacket(*entry->statusEntry, domainPacket, domainValue, sampleCount);
+    if (domainPacket.assigned())
+        for (const auto& constant : constants)
+            sendStatusPacket(*constant, entry, domainPacket, domainValue, sampleCount);
     if (!passes)
         return;
 
-    if (domainPacket.assigned())
+    // a constant-rule value that comes with its sample count is a packet of its own
+    if (entry->descriptor.getRule().getType() == DataRuleType::Constant)
+        packet = DataPacketPtr(ConstantDataPacketWithDomain_Create(
+            domainPacket, entry->descriptor, sampleCount, const_cast<void*>(data), nullptr, 0));
+    else if (domainPacket.assigned())
         packet = DataPacketWithDomain(
             domainPacket,
             entry->descriptor,
@@ -810,6 +836,7 @@ void WsStreaming::onRemoteSignalDataReceived(
 
 void WsStreaming::sendStatusPacket(
     WsStreamingRemoteSignalEntry& status,
+    const std::shared_ptr<WsStreamingRemoteSignalEntry>& source,
     const DataPacketPtr& domainPacket,
     std::int64_t domainValue,
     std::size_t sampleCount)
@@ -819,6 +846,11 @@ void WsStreaming::sendStatusPacket(
     const auto rule = domainPacket.getDataDescriptor().getRule();
     if (change == status.statusValues.begin() || rule.getType() != DataRuleType::Linear)
         return;
+
+    // each signal of a table brings the same samples: one of them is followed, and another one once that one is not read any more
+    if (const auto feeder = status.feeder.lock(); feeder && feeder != source && feeder->isSubscribed)
+        return;
+    status.feeder = source;
 
     // the packet's data is the first value, then each change as its 32-bit sample position and its value
     auto values = std::prev(change)->second;

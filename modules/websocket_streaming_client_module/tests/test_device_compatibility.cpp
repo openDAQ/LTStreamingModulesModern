@@ -102,6 +102,9 @@ class FakeLtPeer
             std::chrono::milliseconds unsubscribeTakesEffectAfter{0};  // as the T100: answer an unsubscribe at once, run it
                                                                        // this much later, and drop a subscribe until then
             bool statusSignal = false;              // as the T100 and digiBOX: stream a hidden status signal with the value signal
+            bool advertisedStatus = false;          // as the HBK 3070: advertise the time signal, a status signal and a second value
+                                                    // signal, name their table by the time signal's ID, and send the status value
+                                                    // over and over at index 0
         };
 
         explicit FakeLtPeer(Options options)
@@ -114,6 +117,9 @@ class FakeLtPeer
             , requestTimer(ioc)
             , unsubscribeTimer(ioc)
         {
+            if (options.advertisedStatus)
+                tableId = timeSignalId;
+
             acceptor.async_accept(
                 [this](const boost::system::error_code& ec, boost::asio::ip::tcp::socket socket)
                 {
@@ -282,7 +288,10 @@ class FakeLtPeer
                 { "streamId", "FAKE" },
                 { "commandInterfaces", commandInterfaces },
             });
-            peer->send_metadata(0, "available", {{ "signalIds", { valueSignalId } }});
+            auto signalIds = nlohmann::json::array({ valueSignalId });
+            if (options.advertisedStatus)
+                signalIds.insert(signalIds.end(), { timeSignalId, statusSignalId, secondSignalId });
+            peer->send_metadata(0, "available", {{ "signalIds", signalIds }});
         }
 
         // Answers a request over the transport it came in on; a request whose reply is never called stays unanswered
@@ -432,8 +441,48 @@ class FakeLtPeer
 
             else if (rpcMethod == "FAKE.subscribe" && signalId == timeSignalId)
             {
-                std::scoped_lock lock(mutex);
-                ++timeSubscribeRequests;
+                {
+                    std::scoped_lock lock(mutex);
+                    ++timeSubscribeRequests;
+                }
+
+                // only a device that advertises its time signal answers
+                if (options.advertisedStatus)
+                {
+                    reply(result(id));
+                    peer->send_metadata(timeSigno, "subscribe", {{ "signalId", timeSignalId }});
+                    sendTimeMetadata();
+                }
+            }
+
+            // a second value signal of the table gets the same blocks of samples as the first one
+            else if (rpcMethod == "FAKE.subscribe" && signalId == secondSignalId && options.advertisedStatus)
+            {
+                reply(result(id));
+                peer->send_metadata(secondSigno, "subscribe", {{ "signalId", secondSignalId }});
+                peer->send_metadata(secondSigno, "signal", {
+                    { "tableId", tableId },
+                    { "definition", { { "name", secondSignalId }, { "rule", "explicit" }, { "dataType", "real32" } } },
+                });
+                secondSubscribed = true;
+            }
+
+            // the stream of an advertised status signal: the time signal, then its metadata and the value it has now
+            else if (rpcMethod == "FAKE.subscribe" && signalId == statusSignalId && options.advertisedStatus)
+            {
+                reply(result(id));
+                peer->send_metadata(timeSigno, "subscribe", {{ "signalId", timeSignalId }});
+                sendTimeMetadata();
+                peer->send_metadata(statusSigno, "subscribe", {{ "signalId", statusSignalId }});
+                peer->send_metadata(statusSigno, "signal", {
+                    { "tableId", tableId },
+                    { "definition", { { "name", statusSignalId }, { "rule", "constant" }, { "dataType", "uint64" } } },
+                });
+
+                statusSubscribed = true;
+                statusBlocks = 0;
+                statusData = { { 0, 2 } };
+                peer->send_data(statusSigno, boost::asio::buffer(statusData));
             }
 
             else if (rpcMethod == "FAKE.unsubscribe")
@@ -470,6 +519,13 @@ class FakeLtPeer
                 }
 
                 reply(result(id));
+                if (!options.advertisedStatus)
+                    return;
+
+                statusSubscribed = statusSubscribed && signalId != statusSignalId;
+                secondSubscribed = secondSubscribed && signalId != secondSignalId;
+                const unsigned signo = signalId == statusSignalId ? statusSigno : signalId == timeSignalId ? timeSigno : secondSigno;
+                peer->send_metadata(signo, "unsubscribe", {{ "signalId", signalId }});
             }
         }
 
@@ -520,6 +576,15 @@ class FakeLtPeer
             if (options.explicitTime)
                 peer->send_data(timeSigno, boost::asio::buffer(timeSamples));
             peer->send_data(valueSigno, boost::asio::buffer(valueSamples));
+            if (secondSubscribed)
+                peer->send_data(secondSigno, boost::asio::buffer(valueSamples));
+
+            // an advertised status signal sends its value again and again: 2 for the first three blocks of value samples, then 5
+            if (statusSubscribed)
+            {
+                statusData = { { 0, ++statusBlocks < 3 ? 2u : 5u } };
+                peer->send_data(statusSigno, boost::asio::buffer(statusData));
+            }
 
             dataTimer.expires_after(20ms);
             dataTimer.async_wait(
@@ -571,6 +636,10 @@ class FakeLtPeer
                     { "dataType", "real32" },
                 } },
             };
+
+            // a table that is named by the ID of its time signal needs no relation
+            if (options.advertisedStatus)
+                metadata.erase("relatedSignals");
 
             if (options.rejectValueMetadata)
                 metadata["definition"]["resolution"] = { { "num", 1 }, { "denom", 0 } };
@@ -632,13 +701,15 @@ class FakeLtPeer
             ++timeMetadataSent;
         }
 
-        const std::string tableId = "CH1";
+        std::string tableId = "CH1";                 // only set in the constructor
         const std::string valueSignalId = "CH1.value";
         const std::string timeSignalId = "CH1.time";
         const std::string statusSignalId = "CH1.status";
+        const std::string secondSignalId = "CH1.second";
         static constexpr unsigned valueSigno = 1;
         static constexpr unsigned timeSigno = 2;
         static constexpr unsigned statusSigno = 3;
+        static constexpr unsigned secondSigno = 4;
 
         Options options;
 
@@ -668,6 +739,9 @@ class FakeLtPeer
         };
         #pragma pack(pop)
         std::vector<StatusChange> statusData;
+        bool statusSubscribed = false;               // only touched on the ioc thread
+        bool secondSubscribed = false;               // only touched on the ioc thread
+        unsigned statusBlocks = 0;                   // only touched on the ioc thread
         const std::vector<float> valueSamples = std::vector<float>(100, 1.0f);
         const std::vector<std::uint64_t> timeSamples = []
         {
@@ -1498,6 +1572,114 @@ TEST_P(DeviceCompatibilityTest, StatusSignalIsPublishedAndStreamsItsChanges)
 
     EXPECT_TRUE(waitUntil([&] { return peer.valueUnsubscribeRequestCount() == 2; }))
         << "the value signal stays subscribed after the last reader of its status signal is gone";
+}
+
+// The HBK 3070 advertises a status signal that has a stream of its own and sends its value at the value index 0: the value
+// holds from the next block of samples that the value signal of its table gets, and the status signal gets the same blocks
+TEST_P(DeviceCompatibilityTest, AdvertisedConstantSignalStreamsWithTheValueSignalOfItsTable)
+{
+    auto options = peerOptions();
+    options.advertisedStatus = true;
+    options.streamData = true;
+    FakeLtPeer peer(options);
+
+    auto [instance, device, signals] = connectAndWaitForSignals(peer, 4);
+    auto statusSignal = findSignalByName(signals, "CH1.status");
+    ASSERT_TRUE(statusSignal.assigned());
+    EXPECT_EQ(statusSignal.getDomainSignal(), findSignalByName(signals, "CH1.time"));
+    ASSERT_TRUE(waitUntil([&] { return peer.valueUnsubscribeRequestCount() == 1; })) << "the metadata fetch was not released";
+
+    // the second value signal of the table gets the same blocks of samples, which the status signal must get once
+    auto valueReader = buildStreamReader(findSignalByName(signals, "CH1.value"));
+    auto secondReader = buildStreamReader(findSignalByName(signals, "CH1.second"));
+    auto reader = daq::StreamReaderBuilder()
+        .setSignal(statusSignal)
+        .setValueReadType(daq::SampleType::UInt64)
+        .setDomainReadType(daq::SampleType::Int64)
+        .setSkipEvents(true)
+        .build();
+
+    // the fake sends 100 samples per block and changes the status after the third block that follows the subscribe at the latest
+    std::vector<std::uint64_t> values(600);
+    std::vector<std::int64_t> domain(600);
+    SizeT count = 600;
+    reader.readWithDomain(values.data(), domain.data(), &count, 10000);
+
+    ASSERT_EQ(count, 600u);
+    EXPECT_EQ(domain[599] - domain[0], 599);
+    EXPECT_EQ(values.front(), 2u);
+    EXPECT_EQ(values.back(), 5u);
+    const auto change = std::adjacent_find(values.begin(), values.end(), std::not_equal_to<>());
+    ASSERT_NE(change, values.end());
+    EXPECT_EQ((change - values.begin() + 1) % 100, 0) << "the change is not at the start of a block";
+    EXPECT_EQ(std::adjacent_find(change + 1, values.end(), std::not_equal_to<>()), values.end());
+    EXPECT_EQ(readDomain(secondReader, 1, 3s).size(), 1u) << "the second value signal does not stream";
+}
+
+// An openDAQ LT server sends a constant-rule value with the samples it holds for, so the signal is read without any other signal
+TEST(ConstantRuleSignal, IsReadOnItsOwnFromAnOpenDaqServer)
+{
+    const auto timeDescriptor = DataDescriptorBuilder()
+        .setSampleType(SampleType::Int64)
+        .setRule(LinearDataRule(10, 0))
+        .setTickResolution(Ratio(1, 1000))
+        .setUnit(Unit("s", -1, "seconds", "time"))
+        .setName("Time")
+        .build();
+    const auto statusDescriptor =
+        DataDescriptorBuilder().setSampleType(SampleType::UInt64).setRule(ConstantDataRule()).setName("Status").build();
+
+    const auto serverInstance = Instance("[[none]]");
+    const auto context = serverInstance.getContext();
+    const FolderConfigPtr folder = serverInstance.getRootDevice().getItem("Sig");
+    const auto time = SignalWithDescriptor(context, timeDescriptor, folder, "Time");
+    const auto status = SignalWithDescriptor(context, statusDescriptor, folder, "Status");
+    status.setDomainSignal(time);
+    folder.addItem(time);
+    folder.addItem(status);
+
+    auto config = PropertyObject();
+    config.addProperty(BoolProperty(websocket_streaming::PROPERTY_ENABLE_WS_STREAMING_PORT_SERVER, True));
+    config.addProperty(BoolProperty(websocket_streaming::PROPERTY_ENABLE_WS_CONTROL_PORT_SERVER, False));
+    config.addProperty(IntProperty(websocket_streaming::PROPERTY_WS_STREAMING_PORT_SERVER, 7692));
+    auto server = createWithImplementation<IServer, websocket_streaming::WsStreamingServer>(
+        serverInstance.getRootDevice(), config, context);
+
+    auto client = createClientInstance();
+    auto device = connectDevice(client, 7692);
+    auto reader = daq::StreamReaderBuilder()
+        .setSignal(waitForSignal(device, "Status"))
+        .setValueReadType(daq::SampleType::UInt64)
+        .setDomainReadType(daq::SampleType::Int64)
+        .setSkipEvents(true)
+        .build();
+
+    // each packet has 100 samples: the value 2, and the value 5 from its 60th sample on; those sent before the subscribe are lost
+    std::vector<std::uint64_t> values(200);
+    std::vector<std::int64_t> domain(200);
+    SizeT read = 0;
+    std::int64_t offset = 0;
+    ASSERT_TRUE(waitUntil([&]
+    {
+        status.sendPacket(ConstantDataPacketWithDomain<std::uint64_t>(
+            DataPacket(timeDescriptor, 100, offset), statusDescriptor, 100, 2, {{60, 5}}));
+        offset += 1000;
+
+        SizeT count = values.size() - read;
+        reader.readWithDomain(values.data() + read, domain.data() + read, &count);
+        return (read += count) == values.size();
+    })) << "read " << read << " samples";
+
+    EXPECT_EQ(domain[0] % 1000, 0);
+    for (SizeT i = 0; i < read; ++i)
+    {
+        ASSERT_EQ(domain[i], domain[0] + 10 * static_cast<std::int64_t>(i)) << "sample " << i;
+        ASSERT_EQ(values[i], i % 100 < 60 ? 2u : 5u) << "sample " << i;
+    }
+
+    reader.release();
+    client.removeDevice(device);
+    server.stop();
 }
 
 // A status signal is subscribed with the request for its value signal, which the device drops while it runs an unsubscribe (T100)

@@ -19,6 +19,7 @@
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <set>
 #include <vector>
 
 #include <opendaq/opendaq.h>
@@ -63,7 +64,9 @@ struct WsStreamingRemoteSignalEntry
 
     std::shared_ptr<WsStreamingRemoteSignalEntry> statusEntry;      /**< The hidden status signal the device streams with this signal. */
     std::weak_ptr<WsStreamingRemoteSignalEntry> statusOf;           /**< Set on a status signal: the signal the device streams it with. */
-    std::map<std::int64_t, std::vector<std::uint8_t>> statusValues; /**< A status signal's values, by the domain value each holds from. */
+    std::map<std::int64_t, std::vector<std::uint8_t>> statusValues; /**< A constant-rule signal's values that came without a sample count, by the domain value each holds from. */
+    std::weak_ptr<WsStreamingRemoteSignalEntry> feeder;             /**< Set on a signal with such values: the signal of its table whose blocks of samples it follows. */
+    std::set<std::weak_ptr<WsStreamingRemoteSignalEntry>, std::owner_less<>> constants; /**< Set on a domain signal: the signals of its table with such values. */
 
     boost::signals2::scoped_connection onSubscribed;        /**< An RAII tracker for the connection to the signal object's `on_subscribed` event. */
     boost::signals2::scoped_connection onMetadataChanged;   /**< An RAII tracker for the connection to the signal object's `on_metadata_changed` event. */

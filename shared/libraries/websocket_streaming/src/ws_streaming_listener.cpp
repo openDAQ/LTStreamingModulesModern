@@ -15,6 +15,7 @@
  */
 
 #include <cstdint>
+#include <cstring>
 #include <utility>
 
 #include <boost/asio/post.hpp>
@@ -133,7 +134,35 @@ void WsStreamingListener::onDataPacketReceived(DataPacketPtr packet)
         _lastDescriptor = descriptor;
     }
 
-    if (packet.getRawDataSize())
+    // a constant packet holds its first value, then each change as a 32-bit sample position and a value; each value is published with the samples it holds for
+    if (descriptor.getRule().getType() == DataRuleType::Constant)
+        boost::asio::post(
+            _executor,
+            [localSignal = _localSignal, packet, offset]()
+            {
+                std::int64_t delta = 0;
+                if (const auto domainPacket = packet.getDomainPacket(); domainPacket.assigned())
+                    if (const auto rule = domainPacket.getDataDescriptor().getRule(); rule.getType() == DataRuleType::Linear)
+                        delta = rule.getParameters().get("delta");
+
+                const auto* data = static_cast<const std::uint8_t*>(packet.getRawData());
+                const std::size_t size = packet.getRawDataSize();
+                const std::size_t valueSize = packet.getDataDescriptor().getSampleSize();
+                std::uint32_t position = 0;
+
+                for (std::size_t value = 0; valueSize && value + valueSize <= size; value += valueSize + sizeof(position))
+                {
+                    auto next = static_cast<std::uint32_t>(packet.getSampleCount());
+                    if (value + 2 * valueSize + sizeof(next) <= size)
+                        std::memcpy(&next, data + value + valueSize, sizeof(next));
+
+                    if (next > position)
+                        localSignal->publish_data(offset + delta * position, next - position, data + value, valueSize);
+                    position = next;
+                }
+            });
+
+    else if (packet.getRawDataSize())
         // Capture the packet by value so its raw buffer stays alive until the handler runs
         boost::asio::post(
             _executor,
