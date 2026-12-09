@@ -16,6 +16,11 @@
 
 #pragma once
 
+#include <cstdint>
+#include <map>
+#include <memory>
+#include <vector>
+
 #include <opendaq/opendaq.h>
 
 #include <boost/signals2/connection.hpp>
@@ -55,6 +60,10 @@ struct WsStreamingRemoteSignalEntry
      * is a domain signal referenced by another signal.
      */
     DataPacketPtr lastPacket;
+
+    std::shared_ptr<WsStreamingRemoteSignalEntry> statusEntry;      /**< The hidden status signal the device streams with this signal. */
+    std::weak_ptr<WsStreamingRemoteSignalEntry> statusOf;           /**< Set on a status signal: the signal the device streams it with. */
+    std::map<std::int64_t, std::vector<std::uint8_t>> statusValues; /**< A status signal's values, by the domain value each holds from. */
 
     boost::signals2::scoped_connection onSubscribed;        /**< An RAII tracker for the connection to the signal object's `on_subscribed` event. */
     boost::signals2::scoped_connection onMetadataChanged;   /**< An RAII tracker for the connection to the signal object's `on_metadata_changed` event. */
