@@ -64,11 +64,6 @@ protected:
         return WebsocketStreamingClientModule::populateDiscoveredDevice(services);
     }
 
-    static std::vector<DiscoveredServices> groupByDevice(const DiscoveredServices& services)
-    {
-        return WebsocketStreamingClientModule::groupByDevice(services);
-    }
-
     static bool isSupportedServiceName(const std::string& serviceName)
     {
         return WebsocketStreamingClientModule::isSupportedServiceName(serviceName);
@@ -79,14 +74,6 @@ protected:
                                                              const std::string& serialNumber = "Serial")
     {
         return makeDiscoveredDevice(serviceName, servicePort, {"192.168.1.10"}, {}, {{"manufacturer", "Man"}, {"serialNumber", serialNumber}});
-    }
-
-    static std::vector<std::string> serviceNames(const DiscoveredServices& services)
-    {
-        std::vector<std::string> names;
-        for (const auto& service : services)
-            names.push_back(service.serviceName);
-        return names;
     }
 
     static Bool completeServerCapability(const ModulePtr& module,
