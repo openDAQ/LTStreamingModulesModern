@@ -340,7 +340,7 @@ TEST_F(WebsocketStreamingClientModuleTest, WssServiceNeedsTlsBuild)
 {
     const bool tls = DefaultLtTransportOptions().hasKey(CONST_LT_TRANSPORT_WSS);
     ASSERT_EQ(isSupportedServiceName(CONST_LT_WSS_SERVICE_NAME), tls);
-    ASSERT_EQ(groupByDevice({makeDiscoveredDevice(CONST_LT_WSS_SERVICE_NAME, 7415)}).size(), tls ? 1u : 0u);
+    ASSERT_EQ(populateDiscoveredDevice(makeDiscoveredDevice(CONST_LT_WSS_SERVICE_NAME, 7415)).assigned(), tls);
     if (!tls)
         return;
 
@@ -352,38 +352,17 @@ TEST_F(WebsocketStreamingClientModuleTest, WssServiceNeedsTlsBuild)
     ASSERT_EQ(cap.getConnectionStrings()[0], "daq.lt://192.168.1.10:7415/");
 }
 
-TEST_F(WebsocketStreamingClientModuleTest, GroupByDeviceJoinsTheServicesOfADevice)
+TEST_F(WebsocketStreamingClientModuleTest, PopulateDiscoveredDevicePrefersTheNewestWsService)
 {
-    const auto groups = groupByDevice({makeDeviceService(CONST_LT_WS_SERVICE_NAME, 7414, "A"),
-                                       makeDeviceService(CONST_LT_WS_SERVICE_NAME, 7414, "B"),
-                                       makeDeviceService(CONST_LT_SERVICE_NAME, 7414, "A"),
-                                       makeDiscoveredDevice(CONST_LT_WS_SERVICE_NAME, 7414),
-                                       makeDiscoveredDevice(CONST_LT_SERVICE_NAME, 7414),
-                                       makeDeviceService("_streaming-xx._tcp.local.", 7414, "A")});
+    const auto wsPort = [](const DiscoveredServices& services)
+    { return firstCapability(populateDiscoveredDevice(services)).getAvailableTransportOptions().get(CONST_LT_TRANSPORT_WS).getPort(); };
 
-    // Services without a manufacturer or serial number are not joined
-    ASSERT_EQ(groups.size(), 4u);
-    ASSERT_EQ(serviceNames(groups[0]), std::vector<std::string>{CONST_LT_WS_SERVICE_NAME});
-    ASSERT_EQ(serviceNames(groups[1]), std::vector<std::string>{CONST_LT_SERVICE_NAME});
-    ASSERT_EQ(serviceNames(groups[2]), std::vector<std::string>{CONST_LT_WS_SERVICE_NAME});
-    ASSERT_EQ(groups[2][0].getPropertyOrDefault("serialNumber"), "A");
-    ASSERT_EQ(groups[3][0].getPropertyOrDefault("serialNumber"), "B");
-}
-
-TEST_F(WebsocketStreamingClientModuleTest, GroupByDeviceKeepsOneServicePerChannel)
-{
-    using Names = std::vector<std::string>;
-
-    ASSERT_EQ(serviceNames(groupByDevice({makeDeviceService(CONST_WS_SERVICE_NAME, 7414),
-                                          makeDeviceService(CONST_LT_SERVICE_NAME, 7414),
-                                          makeDeviceService(CONST_LT_WS_SERVICE_NAME, 7414)})[0]),
-              Names{CONST_LT_WS_SERVICE_NAME});
-
-    ASSERT_EQ(serviceNames(groupByDevice({makeDeviceService(CONST_WS_SERVICE_NAME, 7414),
-                                          makeDeviceService(CONST_LT_SERVICE_NAME, 7414)})[0]),
-              Names{CONST_LT_SERVICE_NAME});
-
-    ASSERT_EQ(serviceNames(groupByDevice({makeDeviceService(CONST_WS_SERVICE_NAME, 7414)})[0]), Names{CONST_WS_SERVICE_NAME});
+    ASSERT_EQ(wsPort({makeDeviceService(CONST_WS_SERVICE_NAME, 7401),
+                      makeDeviceService(CONST_LT_SERVICE_NAME, 7402),
+                      makeDeviceService(CONST_LT_WS_SERVICE_NAME, 7403)}),
+              7403);
+    ASSERT_EQ(wsPort({makeDeviceService(CONST_WS_SERVICE_NAME, 7401), makeDeviceService(CONST_LT_SERVICE_NAME, 7402)}), 7402);
+    ASSERT_EQ(wsPort({makeDeviceService(CONST_WS_SERVICE_NAME, 7401)}), 7401);
 }
 
 TEST_F(WebsocketStreamingClientModuleTest, PopulateDiscoveredDeviceOfBothChannels)
@@ -391,23 +370,21 @@ TEST_F(WebsocketStreamingClientModuleTest, PopulateDiscoveredDeviceOfBothChannel
     if (!DefaultLtTransportOptions().hasKey(CONST_LT_TRANSPORT_WSS))
         GTEST_SKIP() << "Needs a build with the TLS channel";
 
-    const auto groups = groupByDevice({makeDeviceService(CONST_LT_WSS_SERVICE_NAME, 7415),
-                                       makeDeviceService(CONST_LT_SERVICE_NAME, 7414),
-                                       makeDeviceService(CONST_LT_WS_SERVICE_NAME, 7414)});
-    ASSERT_EQ(groups.size(), 1u);
+    const auto cap = firstCapability(populateDiscoveredDevice({makeDeviceService(CONST_LT_WSS_SERVICE_NAME, 7415),
+                                                               makeDeviceService(CONST_LT_SERVICE_NAME, 7414),
+                                                               makeDeviceService(CONST_LT_WS_SERVICE_NAME, 7414)}));
 
-    // In the order discovered: the module manager orders them as the type does
-    const auto cap = firstCapability(populateDiscoveredDevice(groups[0]));
+    // In the order of the types, whatever the order discovered
     const auto options = cap.getAvailableTransportOptions();
-    ASSERT_EQ(options.getKeyList(), List<IString>(CONST_LT_TRANSPORT_WSS, CONST_LT_TRANSPORT_WS));
-    ASSERT_EQ(options.get(CONST_LT_TRANSPORT_WSS).getPort(), 7415);
+    ASSERT_EQ(options.getKeyList(), List<IString>(CONST_LT_TRANSPORT_WS, CONST_LT_TRANSPORT_WSS));
     ASSERT_EQ(options.get(CONST_LT_TRANSPORT_WS).getPort(), 7414);
-    ASSERT_EQ(cap.getPort(), 7415);
+    ASSERT_EQ(options.get(CONST_LT_TRANSPORT_WSS).getPort(), 7415);
+    ASSERT_EQ(cap.getPort(), 7414);
 }
 
-TEST_F(WebsocketStreamingClientModuleTest, PopulateDiscoveredDeviceWithoutServicesThrows)
+TEST_F(WebsocketStreamingClientModuleTest, PopulateDiscoveredDeviceWithoutServicesIsNotListed)
 {
-    ASSERT_THROW(populateDiscoveredDevice(DiscoveredServices{}), InvalidParameterException);
+    ASSERT_FALSE(populateDiscoveredDevice(DiscoveredServices{}).assigned());
 }
 
 TEST_F(WebsocketStreamingClientModuleTest, CompleteServerCapabilityDefaultPort)
@@ -499,9 +476,9 @@ TEST_F(WebsocketStreamingClientModuleTest, CompleteServerCapabilityReusesStringO
     ASSERT_EQ(otherPort.getConnectionString(), "daq.lt://192.168.1.10:7415/lt");
 }
 
-TEST_F(WebsocketStreamingClientModuleTest, PopulateDiscoveredDeviceUnknownServiceThrows)
+TEST_F(WebsocketStreamingClientModuleTest, PopulateDiscoveredDeviceUnknownServiceIsNotListed)
 {
-    ASSERT_THROW(populateDiscoveredDevice(makeDiscoveredDevice("_streaming-xx._tcp.local.")), InvalidParameterException);
+    ASSERT_FALSE(populateDiscoveredDevice(makeDiscoveredDevice("_streaming-xx._tcp.local.")).assigned());
 }
 
 TEST_F(WebsocketStreamingClientModuleTest, PopulateDiscoveredDeviceConnectionStrings)

@@ -15,7 +15,6 @@
  */
 
 #include <algorithm>
-#include <map>
 #include <mutex>
 #include <regex>
 #include <string>
@@ -62,37 +61,35 @@ DictPtr<IString, ITransportOption> SupportedTransportOptions(const DictPtr<IStri
     return supported;
 }
 
-std::string TransportOfService(const std::string& serviceName)
+// The service of a device that announces the transport; the legacy services are the ws channel of a server without an lt-ws one
+const MdnsDiscoveredDevice* FindTransportService(const std::vector<MdnsDiscoveredDevice>& services, const StringPtr& transportId)
 {
-    return serviceName == CONST_LT_WSS_SERVICE_NAME ? CONST_LT_TRANSPORT_WSS : CONST_LT_TRANSPORT_WS;
-}
-
-int ServicePreference(const std::string& serviceName)
-{
-    if (serviceName == CONST_LT_WS_SERVICE_NAME || serviceName == CONST_LT_WSS_SERVICE_NAME)
-        return 0;
-    if (serviceName == CONST_LT_SERVICE_NAME)
-        return 1;
-    return 2;
-}
-
-// One service per channel, in the order discovered: a new service wins over the legacy ones
-void KeepPreferredServicePerChannel(std::vector<MdnsDiscoveredDevice>& services)
-{
-    std::vector<MdnsDiscoveredDevice> kept;
-    for (const auto& service : services)
+    const auto serviceNames = transportId == CONST_LT_TRANSPORT_WSS
+                                  ? std::vector<std::string>{CONST_LT_WSS_SERVICE_NAME}
+                                  : std::vector<std::string>{CONST_LT_WS_SERVICE_NAME, CONST_LT_SERVICE_NAME, CONST_WS_SERVICE_NAME};
+    for (const auto& serviceName : serviceNames)
     {
-        const auto sameChannel = std::find_if(kept.begin(),
-                                              kept.end(),
-                                              [&service](const auto& k)
-                                              { return TransportOfService(k.serviceName) == TransportOfService(service.serviceName); });
-        if (sameChannel == kept.end())
-            kept.push_back(service);
-        else if (ServicePreference(service.serviceName) < ServicePreference(sameChannel->serviceName))
-            *sameChannel = service;
+        const auto service = std::find_if(services.begin(),
+                                          services.end(),
+                                          [&serviceName](const MdnsDiscoveredDevice& s) { return s.serviceName == serviceName; });
+        if (service != services.end())
+            return &*service;
     }
 
-    services = std::move(kept);
+    return nullptr;
+}
+
+// The announced options this build of the client knows, in the order of its types
+DictPtr<IString, ITransportOption> DiscoveredTransportOptions(const std::vector<MdnsDiscoveredDevice>& services)
+{
+    auto options = Dict<IString, ITransportOption>();
+    for (const auto& [id, _] : DefaultLtTransportOptions())
+    {
+        if (const auto service = FindTransportService(services, id))
+            options.set(id, LtTransportOption(id, service->servicePort));
+    }
+
+    return options;
 }
 
 }
@@ -122,8 +119,11 @@ WebsocketStreamingClientModule::WebsocketStreamingClientModule(ContextPtr contex
 ListPtr<IDeviceInfo> WebsocketStreamingClientModule::onGetAvailableDevices()
 {
     auto availableDevices = List<IDeviceInfo>();
-    for (const auto& services : groupByDevice(discoveryClient.discoverMdnsDevices()))
-        availableDevices.pushBack(populateDiscoveredDevice(services));
+    for (const auto& group : discoveryClient.discoverMdnsServiceGroups())
+    {
+        if (const auto info = populateDiscoveredDevice(group.services); info.assigned())
+            availableDevices.pushBack(info);
+    }
     return availableDevices;
 }
 
@@ -371,49 +371,13 @@ StringPtr WebsocketStreamingClientModule::formNewStyleConnectionString(const Str
     return wsConnectionString;
 }
 
-// The services of a device with a manufacturer and serial number make one group, the rest a group each
-std::vector<WebsocketStreamingClientModule::DiscoveredServices> WebsocketStreamingClientModule::groupByDevice(const DiscoveredServices& services)
-{
-    std::map<std::string, DiscoveredServices> byDevice;
-    std::vector<DiscoveredServices> groups;
-    for (const auto& service : services)
-    {
-        if (!isSupportedServiceName(service.serviceName))
-            continue;
-
-        const auto manufacturer = service.getPropertyOrDefault("manufacturer");
-        const auto serialNumber = service.getPropertyOrDefault("serialNumber");
-        if (manufacturer.empty() || serialNumber.empty())
-            groups.push_back({service});
-        else
-            byDevice[manufacturer + "_" + serialNumber].push_back(service);
-    }
-
-    for (auto& [_, deviceServices] : byDevice)
-    {
-        KeepPreferredServicePerChannel(deviceServices);
-        groups.push_back(std::move(deviceServices));
-    }
-
-    return groups;
-}
-
 DeviceInfoPtr WebsocketStreamingClientModule::populateDiscoveredDevice(const DiscoveredServices& services)
 {
-    if (services.empty())
-        DAQ_THROW_EXCEPTION(InvalidParameterException, "No discovered service to populate the device of");
+    const auto transportOptions = DiscoveredTransportOptions(services);
+    if (transportOptions.getCount() == 0)
+        return nullptr;
 
-    for (const auto& service : services)
-    {
-        if (!isSupportedServiceName(service.serviceName))
-        {
-            DAQ_THROW_EXCEPTION(InvalidParameterException,
-                                "Discovered device service name \"{}\" is not supported by the WebsocketStreamingClientModule.",
-                                service.serviceName);
-        }
-    }
-
-    const auto& discoveredDevice = services.front();
+    const auto& discoveredDevice = *FindTransportService(services, transportOptions.getKeyList()[0]);
     const StreamingTypePtr streamingType = WsStreaming::createType();
     const DeviceTypePtr deviceType = WsStreamingDevice::createNewType();
 
@@ -443,8 +407,7 @@ DeviceInfoPtr WebsocketStreamingClientModule::populateDiscoveredDevice(const Dis
     cap.setConnectionType("TCP/IP");
     cap.setPrefix(streamingType.getConnectionStringPrefix());
     cap.setProtocolVersion(discoveredDevice.getPropertyOrDefault("protocolVersion", ""));
-    for (const auto& service : services)
-        cap.addAvailableTransportOption(LtTransportOption(TransportOfService(service.serviceName), service.servicePort));
+    cap.setAvailableTransportOptions(transportOptions);
 
     return populateDiscoveredDeviceInfo(
         DiscoveryClient::populateDiscoveredInfoProperties,
