@@ -303,6 +303,16 @@ wss::server& WsStreamingServer::getWsServer() noexcept
     return _server;
 }
 
+#ifdef DAQMODULES_LT_STREAMING_SDK_3_40
+
+// The 3.40 Server announces a single service: the one that clients of every version look for
+PropertyObjectPtr WsStreamingServer::getDiscoveryConfig()
+{
+    return createDiscoveryConfig(CONST_LT_SERVICE_NAME, _ws_port);
+}
+
+#else
+
 ListPtr<IPropertyObject> WsStreamingServer::getDiscoveryConfigs()
 {
     auto discoveryConfigs = List<IPropertyObject>();
@@ -316,6 +326,8 @@ ListPtr<IPropertyObject> WsStreamingServer::getDiscoveryConfigs()
 
     return discoveryConfigs;
 }
+
+#endif
 
 PropertyObjectPtr WsStreamingServer::createDiscoveryConfig(const char* serviceName, Int port) const
 {
