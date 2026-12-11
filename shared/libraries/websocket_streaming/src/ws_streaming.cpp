@@ -35,7 +35,9 @@
 #include "websocket_streaming/constants.h"
 
 #include <websocket_streaming/common.h>
+#ifndef DAQMODULES_LT_STREAMING_SDK_3_40
 #include <websocket_streaming/lt_transport_options.h>
+#endif
 #include <websocket_streaming/metadata_to_descriptor.h>
 #include <websocket_streaming/ws_streaming.h>
 
@@ -75,7 +77,9 @@ StreamingTypePtr WsStreaming::createType()
         .setDescription("Streaming from devices using the WebSocket Streaming Protocol")
         .setDefaultConfig(createDefaultConfig())
         .setConnectionStringPrefix(CONST_LT_STREAMING_PREFIX)
+#ifndef DAQMODULES_LT_STREAMING_SDK_3_40
         .setAvailableTransportOptions(DefaultLtTransportOptions())
+#endif
         .build();
 }
 
@@ -96,6 +100,7 @@ WsStreaming::WsStreaming(
     boost::replace_all(wsConnectionString, "daq.lt://", "ws://");
     boost::replace_all(wsConnectionString, "daq.ws://", "ws://");
 
+#ifndef DAQMODULES_LT_STREAMING_SDK_3_40
     const auto effectiveConfig = populateConfigFromDefault(config);
 
     // The connection runs over the transport option its config selects
@@ -108,6 +113,7 @@ WsStreaming::WsStreaming(
         isSecureChannel = true;
         boost::replace_first(wsConnectionString, "ws://", "wss://");
     }
+#endif
 
 #if DAQMODULES_LT_STREAMING_ENABLE_TLS
 
@@ -242,9 +248,11 @@ PropertyObjectPtr WsStreaming::populateConfigFromDefault(const PropertyObjectPtr
 PropertyObjectPtr WsStreaming::createDefaultConfig()
 {
     auto obj = PropertyObject();
+#ifndef DAQMODULES_LT_STREAMING_SDK_3_40
     obj.addProperty(StringPropertyBuilder(TransportOptionConfigProperty, CONST_LT_TRANSPORT_WS)
                         .setSelectionValues(DefaultLtTransportOptions().getKeyList())
                         .build());
+#endif
     obj.addProperty(IntPropertyBuilder(PROPERTY_WS_STREAMING_PORT_CLIENT, DEFAULT_WS_STREAMING_PORT)
                         .setMinValue(1)
                         .setMaxValue(65535)

@@ -21,7 +21,9 @@
 #include <opendaq/opendaq.h>
 
 #include <websocket_streaming/common.h>
+#ifndef DAQMODULES_LT_STREAMING_SDK_3_40
 #include <websocket_streaming/lt_transport_options.h>
+#endif
 #include <websocket_streaming/ws_streaming.h>
 #include <websocket_streaming/ws_streaming_device.h>
 #include <websocket_streaming/ws_streaming_signal.h>
@@ -38,7 +40,9 @@ DeviceTypePtr WsStreamingDevice::createOldType()
         .setDescription("Exposes signals from devices streamed using the WebSocket Streaming Protocol")
         .setDefaultConfig(createDefaultConfig())
         .setConnectionStringPrefix("daq.ws")
+#ifndef DAQMODULES_LT_STREAMING_SDK_3_40
         .setAvailableTransportOptions(DefaultLtTransportOptions())
+#endif
         .build();
 }
 
@@ -50,7 +54,9 @@ DeviceTypePtr WsStreamingDevice::createNewType()
         .setDescription("Exposes signals from devices streamed using the WebSocket Streaming Protocol")
         .setDefaultConfig(createDefaultConfig())
         .setConnectionStringPrefix("daq.lt")
+#ifndef DAQMODULES_LT_STREAMING_SDK_3_40
         .setAvailableTransportOptions(DefaultLtTransportOptions())
+#endif
         .build();
 }
 
