@@ -52,16 +52,19 @@ protected:
         return reinterpret_cast<WebsocketStreamingClientModule*>(module.getObject())->acceptsStreamingConnectionParameters(connectionString, config);
     }
 
-    using DiscoveredServices = WebsocketStreamingClientModule::DiscoveredServices;
+    using DiscoveredServices = std::vector<discovery::MdnsDiscoveredDevice>;
 
     static DeviceInfoPtr populateDiscoveredDevice(const discovery::MdnsDiscoveredDevice& discoveredDevice)
     {
-        return WebsocketStreamingClientModule::populateDiscoveredDevice({discoveredDevice});
+        return populateDiscoveredDevice(DiscoveredServices{discoveredDevice});
     }
 
+    // The services are of one device
     static DeviceInfoPtr populateDiscoveredDevice(const DiscoveredServices& services)
     {
-        return WebsocketStreamingClientModule::populateDiscoveredDevice(services);
+        const auto groups = discovery::DiscoveryClient::groupMdnsServices(services);
+        EXPECT_LE(groups.size(), 1u);
+        return WebsocketStreamingClientModule::populateDiscoveredDevice(groups.empty() ? discovery::MdnsDiscoveredServiceGroup{} : groups[0]);
     }
 
     static bool isSupportedServiceName(const std::string& serviceName)

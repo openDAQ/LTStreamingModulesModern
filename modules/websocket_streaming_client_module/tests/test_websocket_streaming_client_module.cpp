@@ -382,6 +382,28 @@ TEST_F(WebsocketStreamingClientModuleTest, PopulateDiscoveredDeviceOfBothChannel
     ASSERT_EQ(cap.getPort(), 7414);
 }
 
+TEST_F(WebsocketStreamingClientModuleTest, PopulateDiscoveredDeviceUsesSharedAddressesAndDefaultServiceProperties)
+{
+    if (!DefaultLtTransportOptions().hasKey(CONST_LT_TRANSPORT_WSS))
+        GTEST_SKIP() << "Needs a build with the TLS channel";
+
+    const std::unordered_map<std::string, std::string> identity{{"manufacturer", "Man"}, {"serialNumber", "Serial"}};
+    auto wsProperties = identity;
+    wsProperties["path"] = "/ws";
+    auto wssProperties = identity;
+    wssProperties["path"] = "/wss";
+    wssProperties["onlyWss"] = "yes";
+
+    const auto info = populateDiscoveredDevice(
+        {makeDiscoveredDevice(CONST_LT_WSS_SERVICE_NAME, 7415, {"192.168.1.10"}, {}, wssProperties),
+         makeDiscoveredDevice(CONST_LT_WS_SERVICE_NAME, 7414, {"192.168.1.10", "10.0.0.5"}, {}, wsProperties)});
+    const auto cap = firstCapability(info);
+
+    ASSERT_EQ(cap.getConnectionStrings(), List<IString>("daq.lt://192.168.1.10:7414/ws"));
+    ASSERT_EQ(cap.getAddresses(), List<IString>("192.168.1.10"));
+    ASSERT_EQ(info.getPropertyValue("onlyWss"), "yes");
+}
+
 TEST_F(WebsocketStreamingClientModuleTest, PopulateDiscoveredDeviceWithoutServicesIsNotListed)
 {
     ASSERT_FALSE(populateDiscoveredDevice(DiscoveredServices{}).assigned());
