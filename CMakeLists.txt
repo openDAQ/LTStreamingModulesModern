@@ -53,12 +53,6 @@ if (CMAKE_CXX_COMPILER_ID MATCHES "Clang|AppleClang" AND CMAKE_CXX_COMPILER_VERS
     add_compile_options(-Wno-unknown-warning-option)
 endif()
 
-if (${REPO_OPTION_PREFIX}_ENABLE_TLS)
-    message(STATUS "TLS streaming channel in ${REPO_NAME} is ENABLED")
-else()
-    message(STATUS "TLS streaming channel in ${REPO_NAME} is DISABLED (no OpenSSL dependency)")
-endif()
-
 if (${REPO_OPTION_PREFIX}_ENABLE_TESTS)
     message(STATUS "Unit tests in ${REPO_NAME} are ENABLED")
     enable_testing()
@@ -90,6 +84,34 @@ if (NOT TARGET "${OPENDAQ_SDK_TARGET_NAMESPACE}::${OPENDAQ_SDK_TARGET_NAME}")
         message(STATUS "Found installed ${OPENDAQ_SDK_NAME} version: ${${OPENDAQ_SDK_NAME}_VERSION}")
     endif()
 endif()
+
+if (${OPENDAQ_SDK_NAME}_FOUND)
+    set(sdk_version "${${OPENDAQ_SDK_NAME}_VERSION}")
+else()
+    set(sdk_version "${OPENDAQ_PACKAGE_VERSION}")
+endif()
+if (NOT sdk_version)
+    message(FATAL_ERROR "Cannot determine the ${OPENDAQ_SDK_NAME} version to build ${REPO_NAME} against")
+endif()
+
+if (sdk_version VERSION_LESS 3.41)
+    set(${REPO_OPTION_PREFIX}_SDK_3_40 ON)
+    message(STATUS "Building ${REPO_NAME} against ${OPENDAQ_SDK_NAME} ${sdk_version}: the features that need 3.41 or newer are disabled")
+    if (${REPO_OPTION_PREFIX}_ENABLE_TLS)
+        message(WARNING "${OPENDAQ_SDK_NAME} ${sdk_version} has no transport options, the TLS streaming channel "
+                        "cannot be offered: ${REPO_OPTION_PREFIX}_ENABLE_TLS is turned OFF for this configure run.")
+        set(${REPO_OPTION_PREFIX}_ENABLE_TLS OFF)
+    endif()
+else()
+    set(${REPO_OPTION_PREFIX}_SDK_3_40 OFF)
+endif()
+
+if (${REPO_OPTION_PREFIX}_ENABLE_TLS)
+    message(STATUS "TLS streaming channel in ${REPO_NAME} is ENABLED")
+else()
+    message(STATUS "TLS streaming channel in ${REPO_NAME} is DISABLED (no OpenSSL dependency)")
+endif()
+
 add_subdirectory(external/boost)
 
 add_subdirectory(external)
