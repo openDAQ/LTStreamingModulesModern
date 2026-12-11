@@ -92,6 +92,20 @@ DictPtr<IString, ITransportOption> DiscoveredTransportOptions(const std::vector<
     return options;
 }
 
+// The service of the default transport, at the addresses of the whole group, with the properties of all its services;
+// on a conflict the default service has its way
+MdnsDiscoveredDevice CommonService(const MdnsDiscoveredServiceGroup& group, const MdnsDiscoveredDevice& defaultService)
+{
+    auto common = defaultService;
+    common.ipv4Addresses = group.ipv4Addresses;
+    common.ipv6Addresses = group.ipv6Addresses;
+    common.ipv4Address = "";
+    common.ipv6Address = "";
+    for (const auto& service : group.services)
+        common.properties.insert(service.properties.begin(), service.properties.end());
+    return common;
+}
+
 }
 
 WebsocketStreamingClientModule::WebsocketStreamingClientModule(ContextPtr context)
@@ -104,7 +118,7 @@ WebsocketStreamingClientModule::WebsocketStreamingClientModule(ContextPtr contex
         std::move(context),
         "OpenDAQWebsocketClientModule")
     , deviceIndex(0)
-    , discoveryClient({CONST_SERVICE_CAPABILITY})
+    , discoveryClient({CONST_SERVICE_CAPABILITY}, [this](const std::string& message) { LOG_W("{}", message); })
 {
     auto serviceNames = List<IString>();
     for (const auto& serviceName : {CONST_LT_WS_SERVICE_NAME, CONST_LT_WSS_SERVICE_NAME, CONST_LT_SERVICE_NAME, CONST_WS_SERVICE_NAME})
@@ -121,7 +135,7 @@ ListPtr<IDeviceInfo> WebsocketStreamingClientModule::onGetAvailableDevices()
     auto availableDevices = List<IDeviceInfo>();
     for (const auto& group : discoveryClient.discoverMdnsServiceGroups())
     {
-        if (const auto info = populateDiscoveredDevice(group.services); info.assigned())
+        if (const auto info = populateDiscoveredDevice(group); info.assigned())
             availableDevices.pushBack(info);
     }
     return availableDevices;
@@ -371,13 +385,13 @@ StringPtr WebsocketStreamingClientModule::formNewStyleConnectionString(const Str
     return wsConnectionString;
 }
 
-DeviceInfoPtr WebsocketStreamingClientModule::populateDiscoveredDevice(const DiscoveredServices& services)
+DeviceInfoPtr WebsocketStreamingClientModule::populateDiscoveredDevice(const MdnsDiscoveredServiceGroup& group)
 {
-    const auto transportOptions = DiscoveredTransportOptions(services);
+    const auto transportOptions = DiscoveredTransportOptions(group.services);
     if (transportOptions.getCount() == 0)
         return nullptr;
 
-    const auto& discoveredDevice = *FindTransportService(services, transportOptions.getKeyList()[0]);
+    const auto discoveredDevice = CommonService(group, *FindTransportService(group.services, transportOptions.getKeyList()[0]));
     const StreamingTypePtr streamingType = WsStreaming::createType();
     const DeviceTypePtr deviceType = WsStreamingDevice::createNewType();
 

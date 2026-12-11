@@ -58,8 +58,7 @@ private:
                                                                       const PropertyObjectPtr& config,
                                                                       ConnectionParameters* outParams = nullptr);
     DAQ_WS_STREAM_CL_MODULE_API static StringPtr formNewStyleConnectionString(const StringPtr& connectionString);
-    using DiscoveredServices = std::vector<discovery::MdnsDiscoveredDevice>;
-    DAQ_WS_STREAM_CL_MODULE_API static DeviceInfoPtr populateDiscoveredDevice(const DiscoveredServices& services);
+    DAQ_WS_STREAM_CL_MODULE_API static DeviceInfoPtr populateDiscoveredDevice(const discovery::MdnsDiscoveredServiceGroup& group);
     DAQ_WS_STREAM_CL_MODULE_API static bool isSupportedServiceName(const std::string& serviceName);
 
     std::mutex sync;
