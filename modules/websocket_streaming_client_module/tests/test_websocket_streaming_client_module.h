@@ -5,7 +5,9 @@
 #include <websocket_streaming_client_module/version.h>
 #include <websocket_streaming_client_module/websocket_streaming_client_module_impl.h>
 #include <websocket_streaming/constants.h>
+#ifndef DAQMODULES_LT_STREAMING_SDK_3_40
 #include <websocket_streaming/lt_transport_options.h>
+#endif
 #include <websocket_streaming/ws_streaming.h>
 
 #include <opendaq/module_ptr.h>
@@ -56,9 +58,14 @@ protected:
 
     static DeviceInfoPtr populateDiscoveredDevice(const discovery::MdnsDiscoveredDevice& discoveredDevice)
     {
+#ifdef DAQMODULES_LT_STREAMING_SDK_3_40
+        return WebsocketStreamingClientModule::populateDiscoveredDevice(discoveredDevice);
+#else
         return populateDiscoveredDevice(DiscoveredServices{discoveredDevice});
+#endif
     }
 
+#ifndef DAQMODULES_LT_STREAMING_SDK_3_40
     // The services are of one device
     static DeviceInfoPtr populateDiscoveredDevice(const DiscoveredServices& services)
     {
@@ -66,6 +73,7 @@ protected:
         EXPECT_LE(groups.size(), 1u);
         return WebsocketStreamingClientModule::populateDiscoveredDevice(groups.empty() ? discovery::MdnsDiscoveredServiceGroup{} : groups[0]);
     }
+#endif
 
     static bool isSupportedServiceName(const std::string& serviceName)
     {
