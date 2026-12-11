@@ -37,7 +37,9 @@
 
 #include <websocket_streaming/constants.h>
 #include <websocket_streaming/descriptor_to_metadata.h>
+#ifndef DAQMODULES_LT_STREAMING_SDK_3_40
 #include <websocket_streaming/lt_transport_options.h>
+#endif
 #include <websocket_streaming/ws_streaming_listener.h>
 #include <websocket_streaming/ws_streaming_server.h>
 
@@ -60,7 +62,9 @@ ServerTypePtr WsStreamingServer::createType(const ContextPtr& context)
         .setName("openDAQ LT Streaming server")
         .setDescription("Publishes device signals as a flat list and streams data over WebSocketTcp protocol")
         .setDefaultConfig(WsStreamingServer::createDefaultConfig(context))
+#ifndef DAQMODULES_LT_STREAMING_SDK_3_40
         .setAvailableTransportOptions(DefaultLtTransportOptions())
+#endif
         .build()
         .asPtr<IServerType>();
 }
@@ -177,7 +181,13 @@ WsStreamingServer::WsStreamingServer(
         const DevicePtr& rootDevice,
         const PropertyObjectPtr& config,
         const ContextPtr& context)
+#ifdef DAQMODULES_LT_STREAMING_SDK_3_40
+    // The 3.40 Server takes only the id. Passing the type would still compile, through the implicit
+    // ObjectPtr conversion to StringPtr, and throw NoInterfaceException at runtime.
+    : Server{ID, config, rootDevice, context}
+#else
     : Server{createType(context), config, rootDevice, context}
+#endif
     , _rootDevice{rootDevice}
     , loggerComponent{context.getLogger().getOrAddComponent("StreamingLTServer")}
     , _ioc{1}
@@ -364,17 +374,20 @@ void WsStreamingServer::addCapability()
         DAQ_THROW_EXCEPTION(InvalidStateException,
                             fmt::format("Device \"{}\" already has an {} server capability.", info.getName(), CONST_LT_STREAMING_ID));
 
+    auto cap = ServerCapability(CONST_LT_STREAMING_ID, CONST_LT_STREAMING_ID, ProtocolType::Streaming);
+    cap.setPrefix(CONST_LT_STREAMING_PREFIX);
+    cap.setConnectionType("TCP/IP");
+#ifdef DAQMODULES_LT_STREAMING_SDK_3_40
+    cap.setPort(_ws_port);
+#else
     // One option per listener, plaintext first: its port is the port of the capability, read by older clients
     auto transportOptions = Dict<IString, ITransportOption>();
     if (_ws_channel_enabled)
         transportOptions.set(CONST_LT_TRANSPORT_WS, LtTransportOption(CONST_LT_TRANSPORT_WS, _ws_port));
     if (_wss_channel_enabled)
         transportOptions.set(CONST_LT_TRANSPORT_WSS, LtTransportOption(CONST_LT_TRANSPORT_WSS, _wss_port));
-
-    auto cap = ServerCapability(CONST_LT_STREAMING_ID, CONST_LT_STREAMING_ID, ProtocolType::Streaming);
-    cap.setPrefix(CONST_LT_STREAMING_PREFIX);
-    cap.setConnectionType("TCP/IP");
     cap.setAvailableTransportOptions(transportOptions);
+#endif
     info.asPtr<IDeviceInfoInternal>(true).addServerCapability(cap);
 
     _capability_added = true;
