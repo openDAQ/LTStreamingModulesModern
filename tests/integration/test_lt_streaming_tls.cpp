@@ -60,6 +60,22 @@ public:
         return OPENDAQ_SUCCESS;
     }
 
+    std::vector<std::string> serviceNames() const
+    {
+        std::vector<std::string> names;
+        for (const auto& [_, config] : registered)
+            names.push_back(config.getPropertyValue("ServiceName"));
+        return names;
+    }
+
+    PropertyObjectPtr service(const std::string& serviceName) const
+    {
+        for (const auto& [_, config] : registered)
+            if (config.getPropertyValue("ServiceName") == serviceName)
+                return config;
+        return nullptr;
+    }
+
     std::vector<std::pair<StringPtr, PropertyObjectPtr>> registered;
     std::vector<StringPtr> unregistered;
 };
@@ -522,14 +538,14 @@ TEST_F(LtStreamingTlsTest, DiscoveryConfigsWsOnly)
     auto server = instance.addServer(SERVER_TYPE_ID, insecureServerConfig(instance, 7640));
     server.enableDiscovery();
 
-    ASSERT_EQ(discoveryServer->registered.size(), 1u);
-    ASSERT_EQ(discoveryServer->registered[0].first, SERVER_TYPE_ID);
-
-    const auto config = discoveryServer->registered[0].second;
-    ASSERT_EQ(config.getPropertyValue("ServiceName"), CONST_LT_SERVICE_NAME);
-    ASSERT_EQ(config.getPropertyValue("ServiceCap"), CONST_SERVICE_CAPABILITY);
-    ASSERT_EQ(config.getPropertyValue("Port"), 7640);
-    ASSERT_EQ(config.getPropertyValue("Path"), "/");
+    ASSERT_EQ(discoveryServer->serviceNames(), (std::vector<std::string>{CONST_LT_SERVICE_NAME, CONST_LT_WS_SERVICE_NAME}));
+    for (const auto& [id, config] : discoveryServer->registered)
+    {
+        ASSERT_EQ(id, SERVER_TYPE_ID);
+        ASSERT_EQ(config.getPropertyValue("ServiceCap"), CONST_SERVICE_CAPABILITY);
+        ASSERT_EQ(config.getPropertyValue("Port"), 7640);
+        ASSERT_EQ(config.getPropertyValue("Path"), "/");
+    }
 }
 
 TEST_F(LtStreamingTlsTest, DiscoveryConfigsWssOnly)
@@ -539,15 +555,14 @@ TEST_F(LtStreamingTlsTest, DiscoveryConfigsWssOnly)
     auto server = instance.addServer(SERVER_TYPE_ID, secureServerConfig(instance, 7641));
     server.enableDiscovery();
 
-    ASSERT_EQ(discoveryServer->registered.size(), 1u);
+    ASSERT_EQ(discoveryServer->serviceNames(), std::vector<std::string>{CONST_LT_WSS_SERVICE_NAME});
 
     const auto config = discoveryServer->registered[0].second;
-    ASSERT_EQ(config.getPropertyValue("ServiceName"), CONST_LT_SERVICE_NAME);
     ASSERT_EQ(config.getPropertyValue("ServiceCap"), CONST_SERVICE_CAPABILITY);
     ASSERT_EQ(config.getPropertyValue("Port"), 7641);
 }
 
-TEST_F(LtStreamingTlsTest, DiscoveryConfigsAnnounceBothChannelsAsOneService)
+TEST_F(LtStreamingTlsTest, DiscoveryConfigsAnnounceAServicePerChannel)
 {
     CapturingDiscoveryServer* discoveryServer = nullptr;
     auto instance = createServerInstanceWithDiscovery(&discoveryServer);
@@ -558,16 +573,76 @@ TEST_F(LtStreamingTlsTest, DiscoveryConfigsAnnounceBothChannelsAsOneService)
     auto server = instance.addServer(SERVER_TYPE_ID, config);
     server.enableDiscovery();
 
-    ASSERT_EQ(discoveryServer->registered.size(), 1u);
-
-    const auto announced = discoveryServer->registered[0].second;
-    ASSERT_EQ(announced.getPropertyValue("ServiceName"), CONST_LT_SERVICE_NAME);
-    ASSERT_EQ(announced.getPropertyValue("Port"), 7642);
-    ASSERT_EQ(announced.getPropertyValue("Path"), "/lt");
+    ASSERT_EQ(discoveryServer->serviceNames(),
+              (std::vector<std::string>{CONST_LT_SERVICE_NAME, CONST_LT_WS_SERVICE_NAME, CONST_LT_WSS_SERVICE_NAME}));
+    ASSERT_EQ(discoveryServer->service(CONST_LT_SERVICE_NAME).getPropertyValue("Port"), 7642);
+    ASSERT_EQ(discoveryServer->service(CONST_LT_WS_SERVICE_NAME).getPropertyValue("Port"), 7642);
+    ASSERT_EQ(discoveryServer->service(CONST_LT_WSS_SERVICE_NAME).getPropertyValue("Port"), 7643);
+    for (const auto& [_, announced] : discoveryServer->registered)
+        ASSERT_EQ(announced.getPropertyValue("Path"), "/lt");
 
     server.disableDiscovery();
     ASSERT_EQ(discoveryServer->unregistered.size(), 1u);
     ASSERT_EQ(discoveryServer->unregistered[0], SERVER_TYPE_ID);
+}
+
+TEST_F(LtStreamingTlsTest, DiscoveredChannelsInTypeOrder)
+{
+    auto rootInfo = DeviceInfo("");
+    rootInfo.setManufacturer("LtDiscoveryMan");
+    rootInfo.setSerialNumber("LtDiscoveryBothChannels");
+    auto server = InstanceBuilder().setModulePath(".").addDiscoveryServer("mdns").setDefaultRootDeviceInfo(rootInfo).build();
+    auto config = bothChannelsServerConfig(server, 7644, 7645);
+    server.addServer(SERVER_TYPE_ID, config).enableDiscovery();
+
+    auto client = createClientInstance();
+    DeviceInfoPtr discovered;
+    for (const auto& info : client.getAvailableDevices())
+        if (info.getConnectionString() == "daq://LtDiscoveryMan_LtDiscoveryBothChannels")
+            discovered = info;
+    ASSERT_TRUE(discovered.assigned());
+
+    const auto capability = discovered.getServerCapability(CONST_LT_STREAMING_ID);
+    const auto options = capability.getAvailableTransportOptions();
+    ASSERT_EQ(options.getKeyList(), client.getAvailableDeviceTypes().get(DEVICE_TYPE_ID).getAvailableTransportOptions().getKeyList());
+    ASSERT_EQ(options.getKeyList(), List<IString>(CONST_LT_TRANSPORT_WS, CONST_LT_TRANSPORT_WSS));
+    ASSERT_EQ(options.get(CONST_LT_TRANSPORT_WS).getPort(), 7644);
+    ASSERT_EQ(options.get(CONST_LT_TRANSPORT_WSS).getPort(), 7645);
+    ASSERT_EQ(options.get(CONST_LT_TRANSPORT_WSS).getSecurityMode(), SecurityMode::Encrypted);
+    ASSERT_EQ(capability.getPort(), 7644);
+}
+
+TEST_F(LtStreamingTlsTest, DiscoveredLegacyWsServiceIsWs)
+{
+    auto rootInfo = DeviceInfo("");
+    rootInfo.setManufacturer("LtDiscoveryMan");
+    rootInfo.setSerialNumber("LtDiscoveryLegacyWs");
+    auto server = InstanceBuilder().setModulePath(".").addDiscoveryServer("mdns").setDefaultRootDeviceInfo(rootInfo).build();
+    server.addServer(SERVER_TYPE_ID, insecureServerConfig(server, 7647));
+
+    // A device older than openDAQ 3.0 announces only this service
+    auto legacyService = PropertyObject();
+    legacyService.addProperty(StringProperty("ServiceName", CONST_WS_SERVICE_NAME));
+    legacyService.addProperty(StringProperty("ServiceCap", CONST_SERVICE_CAPABILITY));
+    legacyService.addProperty(StringProperty("Path", "/"));
+    legacyService.addProperty(IntProperty("Port", 7647));
+    server.getContext().getDiscoveryServers().get("mdns").asPtr<IDiscoveryServer>().registerService("legacy", legacyService, server.getInfo());
+
+    auto client = createClientInstance();
+    DeviceInfoPtr discovered;
+    for (const auto& info : client.getAvailableDevices())
+        if (info.getConnectionString() == "daq://LtDiscoveryMan_LtDiscoveryLegacyWs")
+            discovered = info;
+    ASSERT_TRUE(discovered.assigned());
+
+    const auto capability = discovered.getServerCapability(CONST_LT_STREAMING_ID);
+    const auto options = capability.getAvailableTransportOptions();
+    ASSERT_EQ(options.getKeyList(), List<IString>(CONST_LT_TRANSPORT_WS));
+    ASSERT_EQ(options.get(CONST_LT_TRANSPORT_WS).getPort(), 7647);
+    ASSERT_EQ(capability.getPort(), 7647);
+
+    auto device = client.addDevice(discovered.getConnectionString());
+    ASSERT_TRUE(device.assigned());
 }
 
 TEST_F(LtStreamingTlsTest, StopAfterRootDeviceRemovedDoesNotThrow)

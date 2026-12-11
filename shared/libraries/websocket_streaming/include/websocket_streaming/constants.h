@@ -5,6 +5,9 @@
 
 BEGIN_NAMESPACE_OPENDAQ_WEBSOCKET_STREAMING
 
+static constexpr const char* CONST_LT_WS_SERVICE_NAME = "_opendaq-lt-ws._tcp.local.";
+static constexpr const char* CONST_LT_WSS_SERVICE_NAME = "_opendaq-lt-wss._tcp.local.";
+// Legacy services of the ws channel: the server announces only the first, the client discovers both
 static constexpr const char* CONST_LT_SERVICE_NAME = "_streaming-lt._tcp.local.";
 static constexpr const char* CONST_WS_SERVICE_NAME = "_streaming-ws._tcp.local.";
 
