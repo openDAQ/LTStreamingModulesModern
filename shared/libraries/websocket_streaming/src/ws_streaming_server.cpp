@@ -305,7 +305,7 @@ wss::server& WsStreamingServer::getWsServer() noexcept
 
 // One service for both channels, at the plaintext port when that channel is enabled: mDNS carries no
 // channel, so a client learns of the TLS one from the server capability
-ListPtr<IPropertyObject> WsStreamingServer::getDiscoveryConfigs()
+PropertyObjectPtr WsStreamingServer::getDiscoveryConfig()
 {
     auto discoveryConfig = PropertyObject();
     discoveryConfig.addProperty(StringProperty("ServiceName", CONST_LT_SERVICE_NAME));
@@ -314,7 +314,7 @@ ListPtr<IPropertyObject> WsStreamingServer::getDiscoveryConfigs()
     discoveryConfig.addProperty(IntProperty("Port", Integer(_ws_channel_enabled ? _ws_port : _wss_port)));
     discoveryConfig.addProperty(StringProperty("ProtocolVersion", ""));
 
-    return List<IPropertyObject>(discoveryConfig);
+    return discoveryConfig;
 }
 
 void WsStreamingServer::onStopServer()

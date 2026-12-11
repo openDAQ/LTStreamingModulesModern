@@ -67,7 +67,7 @@ class WsStreamingServer : public Server
 
     protected:
 
-        ListPtr<IPropertyObject> getDiscoveryConfigs() override;
+        PropertyObjectPtr getDiscoveryConfig() override;
 
         void onStopServer() override;
 
