@@ -92,15 +92,10 @@ DictPtr<IString, ITransportOption> DiscoveredTransportOptions(const std::vector<
     return options;
 }
 
-// The service of the default transport, at the addresses of the whole group, with the properties of all its services;
-// on a conflict the default service has its way
+// The service of the default transport with the properties of all services; on a conflict the default service has its way
 MdnsDiscoveredDevice CommonService(const MdnsDiscoveredServiceGroup& group, const MdnsDiscoveredDevice& defaultService)
 {
     auto common = defaultService;
-    common.ipv4Addresses = group.ipv4Addresses;
-    common.ipv6Addresses = group.ipv6Addresses;
-    common.ipv4Address = "";
-    common.ipv6Address = "";
     for (const auto& service : group.services)
         common.properties.insert(service.properties.begin(), service.properties.end());
     return common;
@@ -118,7 +113,7 @@ WebsocketStreamingClientModule::WebsocketStreamingClientModule(ContextPtr contex
         std::move(context),
         "OpenDAQWebsocketClientModule")
     , deviceIndex(0)
-    , discoveryClient({CONST_SERVICE_CAPABILITY}, [this](const std::string& message) { LOG_W("{}", message); })
+    , discoveryClient({CONST_SERVICE_CAPABILITY})
 {
     auto serviceNames = List<IString>();
     for (const auto& serviceName : {CONST_LT_WS_SERVICE_NAME, CONST_LT_WSS_SERVICE_NAME, CONST_LT_SERVICE_NAME, CONST_WS_SERVICE_NAME})
