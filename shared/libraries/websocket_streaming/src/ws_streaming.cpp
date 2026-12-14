@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <cstring>
 #include <functional>
+#include <iterator>
 #include <memory>
 #include <string>
 #include <utility>
@@ -537,6 +538,10 @@ void WsStreaming::onRemoteSignalMetadataChanged(std::weak_ptr<WsStreamingRemoteS
         entry->descriptor = metadataToDescriptor(entry->ptr->metadata());
         entry->domainEntry = resolveDomainEntry(entry);
 
+        // constant-rule values kept with another sample size do not fit the new descriptor
+        if (!entry->constantValues.empty() && entry->constantValues.begin()->second.size() != entry->descriptor.getSampleSize())
+            entry->constantValues.clear();
+
         if (entry->domainEntry)
         {
             entry->domainEntry->isDomain = true;
@@ -702,6 +707,24 @@ void WsStreaming::onRemoteSignalDataReceived(
             && entry->descriptor.getRule().getType() == DataRuleType::Linear)
         return;
 
+    // A constant-rule signal has no sample count on the wire either: its data is a value and the domain value from which it
+    // holds. It makes no packet here; the value is kept, and its packets are made with the domain packets of its table below.
+    // While the signal is not read only the latest value is kept, which is the one a later read starts with; while it is
+    // read but no value signal of its table makes domain packets, the oldest values go.
+    if (entry->descriptor.assigned()
+            && entry->descriptor.getRule().assigned()
+            && entry->descriptor.getRule().getType() == DataRuleType::Constant)
+    {
+        if (!entry->isSubscribed)
+            entry->constantValues.clear();
+        else if (entry->constantValues.size() >= 1024)
+            entry->constantValues.erase(entry->constantValues.begin());
+
+        const auto *bytes = static_cast<const std::uint8_t *>(data);
+        entry->constantValues[domainValue].assign(bytes, bytes + size);
+        return;
+    }
+
     // readers get data once an ack follows openDAQ's latest subscribe, so the fetch's stream causes no gap; after back-to-back
     // requests that ack can be an earlier one's, which shows as one gap; domain signals, never subscribed by openDAQ, always pass
     if (!entry->descriptor.assigned() || (!entry->isDomain && (!entry->isSubscribed || entry->ackPending)))
@@ -730,6 +753,7 @@ void WsStreaming::onRemoteSignalDataReceived(
 
             entry->domainEntry->lastPacket = domainPacket;
             onPacket(entry->domainEntry->ptr->id(), domainPacket);
+            sendConstantPackets(entry->domainEntry, domainPacket);
         }
 
         // another value signal of the table has made the domain packet for the same domain value, or the domain signal has
@@ -757,6 +781,58 @@ void WsStreaming::onRemoteSignalDataReceived(
 
     entry->lastPacket = packet;
     onPacket(entry->ptr->id(), packet);
+}
+
+void WsStreaming::sendConstantPackets(
+    const std::shared_ptr<WsStreamingRemoteSignalEntry>& domainEntry,
+    const DataPacketPtr& domainPacket)
+{
+    const Int start = domainPacket.getOffset().getIntValue();
+    const Int delta = domainEntry->descriptor.getRule().getParameters().get("delta");
+    const SizeT sampleCount = domainPacket.getSampleCount();
+    if (!delta || !sampleCount)
+        return;
+
+    const Int end = start + delta * static_cast<Int>(sampleCount);
+
+    for (const auto& [id, constant] : signals)
+    {
+        if (constant->domainEntry != domainEntry
+                || constant->constantValues.empty()
+                || !constant->isSubscribed
+                || constant->ackPending)
+            continue;
+
+        // nothing is sent until the value that holds at the packet's first sample is known
+        auto change = constant->constantValues.upper_bound(start);
+        if (change == constant->constantValues.begin())
+            continue;
+
+        // the packet's data is the value at the first sample, then each change in the packet as its 32-bit sample position
+        // and its value
+        auto values = std::prev(change)->second;
+        const auto valueSize = values.size();
+        SizeT changeCount = 0;
+
+        for (; change != constant->constantValues.end() && change->first < end; ++change, ++changeCount)
+        {
+            const auto position = static_cast<std::uint32_t>((change->first - start) / delta);
+            const auto *positionBytes = reinterpret_cast<const std::uint8_t *>(&position);
+            values.insert(values.end(), positionBytes, positionBytes + sizeof(position));
+            values.insert(values.end(), change->second.begin(), change->second.end());
+        }
+
+        onPacket(id, DataPacketPtr(ConstantDataPacketWithDomain_Create(
+            domainPacket,
+            constant->descriptor,
+            sampleCount,
+            values.data(),
+            changeCount ? values.data() + valueSize : nullptr,
+            changeCount)));
+
+        // the value that holds at the end of the packet starts the next one
+        constant->constantValues.erase(constant->constantValues.begin(), std::prev(change));
+    }
 }
 
 void WsStreaming::onRemoteSignalUnsubscribed(std::weak_ptr<WsStreamingRemoteSignalEntry> weakEntry)

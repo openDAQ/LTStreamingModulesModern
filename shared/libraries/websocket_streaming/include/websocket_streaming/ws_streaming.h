@@ -220,6 +220,11 @@ class WsStreaming : public Streaming
             const void *data,
             std::size_t size);
 
+        /*! @brief Sends a packet for each constant-rule signal of a table that is read, with a new domain packet of the table. */
+        void sendConstantPackets(
+            const std::shared_ptr<WsStreamingRemoteSignalEntry>& domainEntry,
+            const DataPacketPtr& domainPacket);
+
         void onRemoteSignalUnsubscribed(std::weak_ptr<WsStreamingRemoteSignalEntry> weakEntry);
 
         void onRemoteSignalUnavailable(wss::remote_signal_ptr signal);

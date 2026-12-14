@@ -16,6 +16,10 @@
 
 #pragma once
 
+#include <cstdint>
+#include <map>
+#include <vector>
+
 #include <opendaq/opendaq.h>
 
 #include <boost/signals2/connection.hpp>
@@ -55,6 +59,12 @@ struct WsStreamingRemoteSignalEntry
      * is a domain signal referenced by another signal.
      */
     DataPacketPtr lastPacket;
+
+    /**
+     * A constant-rule signal's values, by the domain value from which each holds. They are sent with the domain packets
+     * of the signal's table, and dropped once a later value holds at the start of such a packet.
+     */
+    std::map<std::int64_t, std::vector<std::uint8_t>> constantValues;
 
     boost::signals2::scoped_connection onSubscribed;        /**< An RAII tracker for the connection to the signal object's `on_subscribed` event. */
     boost::signals2::scoped_connection onMetadataChanged;   /**< An RAII tracker for the connection to the signal object's `on_metadata_changed` event. */
