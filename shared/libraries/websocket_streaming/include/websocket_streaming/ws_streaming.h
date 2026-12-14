@@ -233,6 +233,9 @@ class WsStreaming : public Streaming
         std::shared_ptr<WsStreamingRemoteSignalEntry> resolveDomainEntry(
             const std::shared_ptr<WsStreamingRemoteSignalEntry>& entry);
 
+        /*! @brief Finds the hidden status signal that a signal names with the relation type "status", and publishes it. */
+        void resolveStatusEntry(const std::shared_ptr<WsStreamingRemoteSignalEntry>& entry);
+
         /*! @brief Registers a signal with openDAQ, links the published signals that use it as their domain and ends its initial-fetch subscription. */
         void publishSignalEntry(const std::shared_ptr<WsStreamingRemoteSignalEntry>& entry);
 

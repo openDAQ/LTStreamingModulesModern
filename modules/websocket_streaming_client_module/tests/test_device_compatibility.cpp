@@ -107,6 +107,8 @@ class FakeLtPeer
                                                                                 // subscribed, except for the client's fetch:
                                                                                 // sample offset from the stream start, and
                                                                                 // the value from there on
+            bool hiddenStatus = false;              // as the T100: CH1.status is not advertised, the value signal names it as
+                                                    // its "status" and the device streams it with the value signal only
         };
 
         explicit FakeLtPeer(Options options)
@@ -300,7 +302,7 @@ class FakeLtPeer
                 { "commandInterfaces", commandInterfaces },
             });
             nlohmann::json available = { valueSignalId };
-            if (!options.constantValues.empty())
+            if (!options.constantValues.empty() && !options.hiddenStatus)
                 available.push_back(constantSignalId);
             peer->send_metadata(0, "available", {{ "signalIds", available }});
         }
@@ -457,6 +459,10 @@ class FakeLtPeer
                     ++constantSubscribeRequests;
                 }
 
+                // a device that streams the status with the value signal ignores a subscribe of the status itself
+                if (options.hiddenStatus)
+                    return reply(result(id));
+
                 constantSubscribed = true;
                 reply(result(id));
                 peer->send_metadata(constantSigno, "subscribe", {{ "signalId", constantSignalId }});
@@ -480,6 +486,9 @@ class FakeLtPeer
                         ++constantUnsubscribeRequests;
                     }
 
+                    if (options.hiddenStatus)
+                        return reply(result(id));
+
                     constantSubscribed = false;
                     reply(result(id));
                     peer->send_metadata(constantSigno, "unsubscribe", nlohmann::json::object());
@@ -498,6 +507,8 @@ class FakeLtPeer
                         valueSubscribed = false;
                         reply(result(id));
                         peer->send_metadata(valueSigno, "unsubscribe", nlohmann::json::object());
+                        if (options.hiddenStatus)
+                            peer->send_metadata(constantSigno, "unsubscribe", nlohmann::json::object());
                         return;
                     }
 
@@ -547,7 +558,7 @@ class FakeLtPeer
                 peer->send_data(timeSigno, boost::asio::buffer(&timeStart, sizeof(timeStart)));
             }
 
-            if (constantSubscribed)
+            if (constantSubscribed || options.hiddenStatus)
                 sendConstantValues();
 
             sendValueData();
@@ -558,10 +569,10 @@ class FakeLtPeer
         void sendConstantValues()
         {
             // the first subscription is the client's fetch of the metadata: values sent to it would be kept by the client
-            // and hold when the application's subscription starts
+            // and hold when the application's subscription starts; a hidden status comes with the value signal's
             {
                 std::scoped_lock lock(mutex);
-                if (constantSubscribeRequests < 2)
+                if ((options.hiddenStatus ? valueSubscribeRequests : constantSubscribeRequests) < 2)
                     return;
             }
 
@@ -581,17 +592,20 @@ class FakeLtPeer
 
         void sendConstantMetadata()
         {
-            peer->send_metadata(constantSigno, "signal", {
+            nlohmann::json metadata = {
                 { "tableId", tableId },
-                { "relatedSignals", {
-                    { { "type", options.relationType }, { "signalId", timeSignalId } },
-                } },
                 { "definition", {
                     { "name", constantSignalId },
                     { "rule", "constant" },
                     { "dataType", "int64" },
                 } },
-            });
+            };
+
+            // a hidden status signal names no signal: it has the domain of the value signal that names it
+            if (!options.hiddenStatus)
+                metadata["relatedSignals"] = { { { "type", options.relationType }, { "signalId", timeSignalId } } };
+
+            peer->send_metadata(constantSigno, "signal", metadata);
         }
 
         void sendValueData()
@@ -615,10 +629,15 @@ class FakeLtPeer
 
         void sendValueSignalFamily()
         {
-            // subscribing the value signal implicitly announces its hidden time signal
+            // subscribing the value signal implicitly announces its hidden time signal, and its hidden status signal
             peer->send_metadata(valueSigno, "subscribe", {{ "signalId", valueSignalId }});
             if (!options.timeSubscribeWithMetadata)
                 peer->send_metadata(timeSigno, "subscribe", {{ "signalId", timeSignalId }});
+            if (options.hiddenStatus)
+            {
+                peer->send_metadata(constantSigno, "subscribe", {{ "signalId", constantSignalId }});
+                sendConstantMetadata();
+            }
 
             if (options.timeMetadataBeforeValue)
             {
@@ -634,12 +653,16 @@ class FakeLtPeer
 
         void sendValueMetadata()
         {
+            nlohmann::json related = {
+                { { "type", options.relationType }, { "signalId", timeSignalId } },
+            };
+            if (options.hiddenStatus)
+                related.push_back({ { "type", "status" }, { "signalId", constantSignalId } });
+
             nlohmann::json metadata = {
                 { "tableId", tableId },
                 { "valueIndex", streamStart },
-                { "relatedSignals", {
-                    { { "type", options.relationType }, { "signalId", timeSignalId } },
-                } },
+                { "relatedSignals", related },
                 { "definition", {
                     { "name", valueSignalId },
                     { "rule", "explicit" },
@@ -1641,4 +1664,114 @@ TEST_P(DeviceCompatibilityTest, ConstantRuleSignalSendsNothingBeforeItsFirstValu
     EXPECT_GE(samples.front().first, change) << "a value was sent before the first one the device sent";
     for (const auto& [domain, value] : samples)
         ASSERT_EQ(value, 3.0) << "at the domain value " << domain;
+}
+
+// A status signal that the device does not advertise is published once the value signal names it, with the value
+// signal's domain
+TEST_P(DeviceCompatibilityTest, HiddenStatusSignalIsPublishedWithTheValueSignalsDomain)
+{
+    auto options = peerOptions();
+    options.constantValues = { { 0, 7 } };
+    options.hiddenStatus = true;
+    FakeLtPeer peer(options);
+
+    auto [instance, device, signals] = connectAndWaitForSignals(peer, 3);
+    ASSERT_EQ(signals.getCount(), 3u);
+
+    auto statusSignal = findSignalByName(signals, "CH1.status");
+    ASSERT_TRUE(statusSignal.assigned());
+    ASSERT_TRUE(statusSignal.getDomainSignal().assigned());
+    EXPECT_EQ(statusSignal.getDomainSignal().getDescriptor().getName(), "CH1.time");
+}
+
+// The device streams a status signal only with the value signal: reading the status alone subscribes the value signal on
+// the device, never the status signal, and delivers the status values at their samples
+TEST_P(DeviceCompatibilityTest, HiddenStatusSignalReadAloneDeliversItsValues)
+{
+    auto options = peerOptions();
+    options.streamData = true;
+    options.constantValues = { { 0, 7 }, { 250, 3 } };
+    options.hiddenStatus = true;
+    FakeLtPeer peer(options);
+
+    auto [instance, device, signals] = connectAndWaitForSignals(peer, 3);
+    ASSERT_EQ(signals.getCount(), 3u);
+    ASSERT_TRUE(waitUntil([&] { return peer.valueUnsubscribeRequestCount() >= 1; }));  // the fetch is released
+
+    auto reader = buildStreamReader(findSignalByName(signals, "CH1.status"));
+    ASSERT_TRUE(waitUntil([&] { return peer.subscribeRequestCount() >= 2; })) << "the value signal was not subscribed";
+
+    const auto samples = readUntilDomain(reader, peer.lastStreamStart() + 300, 10s);
+    const std::int64_t change = peer.lastStreamStart() + 250;
+
+    ASSERT_FALSE(samples.empty()) << "no status data";
+    ASSERT_GE(samples.back().first, change) << "the change was not read";
+    for (const auto& [domain, value] : samples)
+        ASSERT_EQ(value, domain < change ? 7.0 : 3.0) << "at the domain value " << domain << " (the change is at " << change << ")";
+
+    EXPECT_EQ(peer.constantSubscribeRequestCount(), 0u);
+}
+
+// A status signal and its value signal share the value signal's subscription on the device: it is requested once, and
+// released only when neither of them is read
+TEST_P(DeviceCompatibilityTest, HiddenStatusSignalSharesTheValueSignalsSubscription)
+{
+    auto options = peerOptions();
+    options.streamData = true;
+    options.constantValues = { { 0, 7 } };
+    options.hiddenStatus = true;
+    FakeLtPeer peer(options);
+
+    auto [instance, device, signals] = connectAndWaitForSignals(peer, 3);
+    ASSERT_EQ(signals.getCount(), 3u);
+    ASSERT_TRUE(waitUntil([&] { return peer.valueUnsubscribeRequestCount() >= 1; }));  // the fetch is released
+
+    auto valueReader = buildStreamReader(findSignalByName(signals, "CH1.value"));
+    {
+        auto statusReader = buildStreamReader(findSignalByName(signals, "CH1.status"));
+        ASSERT_FALSE(readDomain(statusReader, 1, 10s).empty()) << "no status data";
+    }
+
+    // the status reader is gone: the value signal keeps the subscription, and its data flows on
+    ASSERT_FALSE(readDomain(valueReader, 200, 10s).empty()) << "no value data";
+    EXPECT_EQ(peer.subscribeRequestCount(), 2u);         // the fetch, then the readers
+    EXPECT_EQ(peer.valueUnsubscribeRequestCount(), 1u);  // the release of the fetch only
+    EXPECT_EQ(peer.constantSubscribeRequestCount(), 0u);
+    EXPECT_EQ(peer.constantUnsubscribeRequestCount(), 0u);
+
+    valueReader.release();
+    EXPECT_TRUE(waitUntil([&] { return peer.valueUnsubscribeRequestCount() >= 2; })) << "the subscription was not released";
+}
+
+// The value signal's reader goes first: the status signal keeps the subscription and its values flow on, and the
+// subscription is released when the status signal's reader goes too
+TEST_P(DeviceCompatibilityTest, HiddenStatusSignalKeepsTheSubscriptionWhenTheValueSignalIsReleased)
+{
+    auto options = peerOptions();
+    options.streamData = true;
+    options.constantValues = { { 0, 7 } };
+    options.hiddenStatus = true;
+    FakeLtPeer peer(options);
+
+    auto [instance, device, signals] = connectAndWaitForSignals(peer, 3);
+    ASSERT_EQ(signals.getCount(), 3u);
+    ASSERT_TRUE(waitUntil([&] { return peer.valueUnsubscribeRequestCount() >= 1; }));  // the fetch is released
+
+    auto statusReader = buildStreamReader(findSignalByName(signals, "CH1.status"));
+    {
+        auto valueReader = buildStreamReader(findSignalByName(signals, "CH1.value"));
+        ASSERT_FALSE(readDomain(valueReader, 1, 10s).empty()) << "no value data";
+    }
+
+    // the value reader is gone: the status signal keeps the subscription, and its data flows on
+    readDomain(statusReader, 1000, 1s);  // drain
+    ASSERT_FALSE(readDomain(statusReader, 1, 10s).empty()) << "no status data";
+    EXPECT_EQ(peer.subscribeRequestCount(), 2u);         // the fetch, then the readers
+    EXPECT_EQ(peer.valueUnsubscribeRequestCount(), 1u);  // the release of the fetch only
+    EXPECT_EQ(peer.constantSubscribeRequestCount(), 0u);
+    EXPECT_EQ(peer.constantUnsubscribeRequestCount(), 0u);
+
+    statusReader.release();
+    EXPECT_TRUE(waitUntil([&] { return peer.valueUnsubscribeRequestCount() >= 2; })) << "the subscription was not released";
+    EXPECT_EQ(peer.constantUnsubscribeRequestCount(), 0u);
 }

@@ -18,6 +18,7 @@
 
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <vector>
 
 #include <opendaq/opendaq.h>
@@ -65,6 +66,17 @@ struct WsStreamingRemoteSignalEntry
      * of the signal's table, and dropped once a later value holds at the start of such a packet.
      */
     std::map<std::int64_t, std::vector<std::uint8_t>> constantValues;
+
+    /**
+     * The status signal of this signal: a device names it with the relation type "status" and streams it with this
+     * signal, without advertising it or taking a subscription of it.
+     */
+    std::shared_ptr<WsStreamingRemoteSignalEntry> statusEntry;
+
+    /**
+     * Set on a status signal: the signal whose subscription on the device streams it.
+     */
+    std::weak_ptr<WsStreamingRemoteSignalEntry> statusOf;
 
     boost::signals2::scoped_connection onSubscribed;        /**< An RAII tracker for the connection to the signal object's `on_subscribed` event. */
     boost::signals2::scoped_connection onMetadataChanged;   /**< An RAII tracker for the connection to the signal object's `on_metadata_changed` event. */
