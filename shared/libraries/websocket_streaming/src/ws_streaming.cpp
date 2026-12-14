@@ -692,6 +692,16 @@ void WsStreaming::onRemoteSignalDataReceived(
     if (!entry)
         return;
 
+    // A linear-rule signal (a time signal) has no samples on the wire: its data is only a value index and the domain value
+    // at that index, which ws-streaming applies to its table and then reports here with a sample count of 0. Its packets
+    // are made below instead, from the data of each value signal that uses it as the domain: offset and sample count come from
+    // that value signal data. A packet made here (from linear-rule) would have no samples, and it would also become the time signal's last packet,
+    // which the next data of another signal of the table compares with to share the domain packet rather of making a new one.
+    if (entry->descriptor.assigned()
+            && entry->descriptor.getRule().assigned()
+            && entry->descriptor.getRule().getType() == DataRuleType::Linear)
+        return;
+
     // readers get data once an ack follows openDAQ's latest subscribe, so the fetch's stream causes no gap; after back-to-back
     // requests that ack can be an earlier one's, which shows as one gap; domain signals, never subscribed by openDAQ, always pass
     if (!entry->descriptor.assigned() || (!entry->isDomain && (!entry->isSubscribed || entry->ackPending)))
@@ -703,6 +713,9 @@ void WsStreaming::onRemoteSignalDataReceived(
     if (entry->domainEntry
         && entry->domainEntry->descriptor.assigned())
     {
+        // the packets of a linear-rule domain signal are made here, from this value signal's data: the offset is the domain
+        // value of its first sample and the sample count is its own; the packet is sent on the domain signal and kept as its
+        // last packet, unless that last packet already starts at the same domain value
         if (entry->domainEntry->descriptor.getRule().assigned()
             && entry->domainEntry->descriptor.getRule().getType() == DataRuleType::Linear
             && (
@@ -719,6 +732,8 @@ void WsStreaming::onRemoteSignalDataReceived(
             onPacket(entry->domainEntry->ptr->id(), domainPacket);
         }
 
+        // another value signal of the table has made the domain packet for the same domain value, or the domain signal has
+        // explicit rule and sends its own packets: the last one is shared
         else
         {
             domainPacket = entry->domainEntry->lastPacket;
