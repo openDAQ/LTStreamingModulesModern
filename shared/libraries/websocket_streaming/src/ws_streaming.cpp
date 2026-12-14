@@ -407,30 +407,45 @@ void WsStreaming::subscribeRemoteSignal(const std::string& signalId)
 
         LOG_I("Found signal, subscribing");
 
-        // A status signal has no subscription of its own on the device: the subscription of the signal it belongs to streams
-        // both. The two share that subscription, which the device has open while either of them is read.
+        // A status signal gets its packets from the data of the signal it belongs to (its owner), so the owner's subscription
+        // on the device is started when the first of the two is read and stopped when neither is. A hidden status has no
+        // subscription of its own: the owner's subscription streams it, and its ack is the owner's ack. An advertised status
+        // also has its own subscription, and is acked by that one.
         const auto& entry = signalIt->second;
         const auto owner = entry->statusOf.lock();
-        const auto& stream = owner ? owner : entry;
-        const auto& partner = owner ? owner : entry->statusEntry;
+        const auto& status = entry->statusEntry;
         entry->isSubscribed = true;
         entry->ackPending = true;
 
-        // the subscription is open for the other one, or on its way: this one is acked now, or with the other one
-        if (partner && partner->isSubscribed)
+        if (owner)
         {
-            entry->ackPending = partner->ackPending;
+            if (owner->isSubscribed && !entry->advertised)
+            {
+                // the owner's subscription is already started: ack now, or when the device acks it
+                entry->ackPending = owner->streamAckPending;
+                if (!entry->ackPending)
+                    triggerSubscribeAck(signalId, true);
+            }
+            else if (!owner->isSubscribed)
+            {
+                startStream(owner);
+            }
+
+            if (entry->advertised)
+                startStream(entry);
+            return;
+        }
+
+        // the subscription is already started for the status: ack now, or when the device acks it
+        if (status && status->isSubscribed)
+        {
+            entry->ackPending = entry->streamAckPending;
             if (!entry->ackPending)
                 triggerSubscribeAck(signalId, true);
             return;
         }
 
-        // A device can answer an unsubscribe before it has run it, and drops a subscribe that reaches it until then. While
-        // the device reports the signal subscribed, the subscribe waits for the unsubscribe ack. A domain signal does not
-        // wait: the device keeps it subscribed for its value signals, so no ack is on its way.
-        stream->subscribeHeld = !stream->isDomain && stream->ptr->is_subscribed();
-        if (!stream->subscribeHeld)
-            stream->ptr->subscribe();
+        startStream(entry);
     }
 
     else
@@ -457,30 +472,53 @@ void WsStreaming::unsubscribeRemoteSignal(const std::string& signalId)
         // a status signal shares the subscription of the signal it belongs to (see subscribeRemoteSignal())
         const auto& entry = signalIt->second;
         const auto owner = entry->statusOf.lock();
-        const auto& stream = owner ? owner : entry;
-        const auto& partner = owner ? owner : entry->statusEntry;
+        const auto& status = entry->statusEntry;
         entry->isSubscribed = false;
+        entry->ackPending = true;
 
-        // the subscription stays open for the other one: nothing goes to the device, so no ack comes from it
-        if (partner && partner->isSubscribed)
+        if (owner)
+        {
+            if (entry->advertised)
+                stopStream(entry);
+            if (!owner->isSubscribed)
+                stopStream(owner);
+        }
+
+        // the subscription stays started for the other one: nothing goes to the device, so the ack is given here
+        if ((owner && owner->isSubscribed && !entry->advertised) || (status && status->isSubscribed))
         {
             entry->ackPending = false;
             triggerSubscribeAck(signalId, false);
-            return;
         }
-
-        entry->ackPending = true;
-
-        // a held subscribe goes out first: the device gets every request, so an unsubscribe it never acks holds back one subscribe only
-        if (std::exchange(stream->subscribeHeld, false))
-            stream->ptr->subscribe();
-        stream->ptr->unsubscribe();
+        else if (!owner)
+        {
+            stopStream(entry);
+        }
     }
 
     else
     {
         LOG_E("No such signal");
     }
+}
+
+void WsStreaming::startStream(const std::shared_ptr<WsStreamingRemoteSignalEntry>& entry)
+{
+    // A device can ack an unsubscribe before it has run it, and drops a subscribe that arrives in the meantime. So while
+    // the signal is still subscribed on the device, the subscribe waits for the unsubscribed ack. A domain signal does not
+    // wait: the device keeps it subscribed for its value signals, so that ack never comes.
+    entry->streamAckPending = true;
+    entry->subscribeHeld = !entry->isDomain && entry->ptr->is_subscribed();
+    if (!entry->subscribeHeld)
+        entry->ptr->subscribe();
+}
+
+void WsStreaming::stopStream(const std::shared_ptr<WsStreamingRemoteSignalEntry>& entry)
+{
+    // a waiting subscribe is sent first, so the device gets every request in order and a missing ack delays at most one subscribe
+    if (std::exchange(entry->subscribeHeld, false))
+        entry->ptr->subscribe();
+    entry->ptr->unsubscribe();
 }
 
 void WsStreaming::onConnected(
@@ -527,6 +565,7 @@ void WsStreaming::onRemoteSignalAvailable(wss::remote_signal_ptr signal)
     LOG_I("Signal available: {}", signal->id());
 
     auto entry = createSignalEntry(signal);
+    entry->advertised = true;
 
     // a reused entry (a hidden domain signal the device later advertises) needs no new fetch:
     // it is already published, has its metadata, or a fetch is already in flight
@@ -547,12 +586,15 @@ void WsStreaming::onRemoteSignalSubscribed(std::weak_ptr<WsStreamingRemoteSignal
 
     LOG_I("Signal subscribed: {}", entry->ptr->id());
 
-    // a status signal is acked with the subscription of the signal it belongs to, which streams it
-    if (entry->statusOf.lock())
+    // a hidden status signal has no subscription of its own: it is acked below, with the signal it belongs to
+    if (entry->statusOf.lock() && !entry->advertised)
         return;
 
+    entry->streamAckPending = false;
+
     // acks of the fetch do not reach openDAQ; after back-to-back requests, an earlier request's ack can answer the latest
-    for (const auto& acked : { entry, entry->statusEntry })
+    const auto hiddenStatus = entry->statusEntry && !entry->statusEntry->advertised ? entry->statusEntry : nullptr;
+    for (const auto& acked : { entry, hiddenStatus })
         if (acked && acked->isSubscribed && acked->ackPending)
         {
             acked->ackPending = false;
@@ -590,6 +632,7 @@ void WsStreaming::onRemoteSignalMetadataChanged(std::weak_ptr<WsStreamingRemoteS
 
         // after the domain: a status signal has the domain of the signal it belongs to
         resolveStatusEntry(entry);
+        pairTableStatus(entry);
     }
 
     catch (const std::exception& ex)
@@ -771,6 +814,52 @@ void WsStreaming::resolveStatusEntry(const std::shared_ptr<WsStreamingRemoteSign
     }
 }
 
+void WsStreaming::pairTableStatus(const std::shared_ptr<WsStreamingRemoteSignalEntry>& entry)
+{
+    // A device that names no status signal (HBK 3070) still has a constant-rule signal in the table of a value signal, and
+    // its data does not tell how many samples a value holds for. It is taken as the status of the table's explicit-rule
+    // signal, whose data gives the samples. Signals of one table have the same domain signal; when the table has several
+    // explicit-rule signals, the first one found is taken.
+    const auto ruleOf = [](const std::shared_ptr<WsStreamingRemoteSignalEntry>& signal)
+    {
+        return signal->descriptor.assigned() && signal->descriptor.getRule().assigned()
+            ? signal->descriptor.getRule().getType()
+            : DataRuleType::Other;
+    };
+
+    if (!entry->domainEntry)
+        return;
+
+    const bool isStatus = ruleOf(entry) == DataRuleType::Constant && !entry->statusOf.lock();
+    const bool isOwner = ruleOf(entry) == DataRuleType::Explicit && !entry->statusEntry;
+    if (!isStatus && !isOwner)
+        return;
+
+    for (const auto& [id, other] : signals)
+    {
+        if (other == entry || other->domainEntry != entry->domainEntry)
+            continue;
+
+        if (isStatus && ruleOf(other) == DataRuleType::Explicit && !other->statusEntry)
+        {
+            entry->statusOf = other;
+            other->statusEntry = entry;
+        }
+        else if (isOwner && ruleOf(other) == DataRuleType::Constant && !other->statusOf.lock())
+        {
+            other->statusOf = entry;
+            entry->statusEntry = other;
+        }
+        else
+            continue;
+
+        LOG_D("Signal {} is taken as the status of signal {} of its table",
+            entry->statusEntry ? entry->statusEntry->ptr->id() : entry->ptr->id(),
+            entry->statusEntry ? entry->ptr->id() : other->ptr->id());
+        return;
+    }
+}
+
 void WsStreaming::onRemoteSignalDataReceived(
     std::weak_ptr<WsStreamingRemoteSignalEntry> weakEntry,
     std::int64_t domainValue,
@@ -947,15 +1036,16 @@ void WsStreaming::onRemoteSignalUnsubscribed(std::weak_ptr<WsStreamingRemoteSign
 
     LOG_I("Signal unsubscribed: {}", entry->ptr->id());
 
-    // a status signal is acked with the subscription of the signal it belongs to, which streams it
-    if (entry->statusOf.lock())
+    // a hidden status signal has no subscription of its own: it is acked below, with the signal it belongs to
+    if (entry->statusOf.lock() && !entry->advertised)
         return;
 
     // the device has run the unsubscribe that a held subscribe waited for
     if (std::exchange(entry->subscribeHeld, false))
         entry->ptr->subscribe();
 
-    for (const auto& acked : { entry, entry->statusEntry })
+    const auto hiddenStatus = entry->statusEntry && !entry->statusEntry->advertised ? entry->statusEntry : nullptr;
+    for (const auto& acked : { entry, hiddenStatus })
         if (acked && !acked->isSubscribed && acked->ackPending)
         {
             acked->ackPending = false;
@@ -965,22 +1055,36 @@ void WsStreaming::onRemoteSignalUnsubscribed(std::weak_ptr<WsStreamingRemoteSign
 
 void WsStreaming::onRemoteSignalUnavailable(wss::remote_signal_ptr signal)
 {
-    std::shared_ptr<WsStreamingRemoteSignalEntry> status;
+    std::shared_ptr<WsStreamingRemoteSignalEntry> entry;
 
     if (auto signalIt = signals.find(signal->id()); signalIt != signals.end())
     {
-        bool wasPublished = signalIt->second->isPublished;
-        status = signalIt->second->statusEntry;
+        entry = signalIt->second;
         signals.erase(signalIt);
-        if (wasPublished)
+        if (entry->isPublished)
             removeFromAvailableSignals(signal->id());
     }
 
     onSignalUnavailable(signal);
 
-    // the device never reports a status signal unavailable, as it never advertised it: it goes with its signal
-    if (status)
-        onRemoteSignalUnavailable(status->ptr);
+    if (!entry)
+        return;
+
+    // a status signal that goes away stops the subscription of its owner if it was the only one reading it
+    if (const auto owner = entry->statusOf.lock())
+    {
+        owner->statusEntry = nullptr;
+        if (entry->isSubscribed && !owner->isSubscribed && signals.count(owner->ptr->id()))
+            stopStream(owner);
+    }
+
+    // a hidden status signal goes away with its owner, as the device never advertised it; an advertised one stays
+    if (const auto status = entry->statusEntry)
+    {
+        status->statusOf.reset();
+        if (!status->advertised)
+            onRemoteSignalUnavailable(status->ptr);
+    }
 }
 
 END_NAMESPACE_OPENDAQ_WEBSOCKET_STREAMING

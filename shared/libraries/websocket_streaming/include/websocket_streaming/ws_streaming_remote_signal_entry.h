@@ -68,8 +68,10 @@ struct WsStreamingRemoteSignalEntry
     std::map<std::int64_t, std::vector<std::uint8_t>> constantValues;
 
     /**
-     * The status signal of this signal: a device names it with the relation type "status" and streams it with this
-     * signal, without advertising it or taking a subscription of it.
+     * The status signal of this signal: a constant-rule signal whose data does not tell how many samples a value holds for,
+     * so its packets are made with this value signal's data. It is either named by this signal with the relation type "status"
+     * (T100, digiBOX: not advertised, streamed only with this signal), or the constant-rule signal of this signal's table
+     * (HBK 3070: advertised, streamed on its own subscription).
      */
     std::shared_ptr<WsStreamingRemoteSignalEntry> statusEntry;
 
@@ -89,6 +91,8 @@ struct WsStreamingRemoteSignalEntry
     bool subscribeHeld = false; /**< The subscribe is not sent yet: the unsubscribe ack before it, or openDAQ's next request, sends it. */
     bool fetching = false;      /**< The subscription that fetches the signal's metadata is open. */
     bool isDomain = false;      /**< Another signal uses this one as its domain signal. */
+    bool advertised = false;    /**< The device lists the signal as available, so it has a subscription of its own. */
+    bool streamAckPending = false; /**< A subscribe of the signal was sent to the device, and the device has not acked it yet. */
 };
 
 END_NAMESPACE_OPENDAQ_WEBSOCKET_STREAMING

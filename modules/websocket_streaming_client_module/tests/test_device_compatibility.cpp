@@ -1775,3 +1775,34 @@ TEST_P(DeviceCompatibilityTest, HiddenStatusSignalKeepsTheSubscriptionWhenTheVal
     EXPECT_TRUE(waitUntil([&] { return peer.valueUnsubscribeRequestCount() >= 2; })) << "the subscription was not released";
     EXPECT_EQ(peer.constantUnsubscribeRequestCount(), 0u);
 }
+
+// A constant-rule signal that the device advertises and streams on its own, but that no signal names as its status (HBK 3070),
+// is taken as the status of the value signal of its table: read alone, it also subscribes the value signal, whose data
+// gives its samples, and releases both when the reader goes
+TEST_P(DeviceCompatibilityTest, AdvertisedConstantSignalReadAloneDeliversItsValues)
+{
+    auto options = peerOptions();
+    options.streamData = true;
+    options.constantValues = { { 0, 7 }, { 250, 3 } };
+    FakeLtPeer peer(options);
+
+    auto [instance, device, signals] = connectAndWaitForSignals(peer, 3);
+    ASSERT_EQ(signals.getCount(), 3u);
+    ASSERT_TRUE(waitUntil([&] { return peer.valueUnsubscribeRequestCount() >= 1 && peer.constantUnsubscribeRequestCount() >= 1; }));
+
+    auto reader = buildStreamReader(findSignalByName(signals, "CH1.status"));
+    ASSERT_TRUE(waitUntil([&] { return peer.constantSubscribeRequestCount() >= 2; })) << "the constant-rule signal was not subscribed";
+    ASSERT_TRUE(waitUntil([&] { return peer.subscribeRequestCount() >= 2; })) << "the value signal was not subscribed";
+
+    const auto samples = readUntilDomain(reader, peer.lastStreamStart() + 300, 10s);
+    const std::int64_t change = peer.lastStreamStart() + 250;
+
+    ASSERT_FALSE(samples.empty()) << "no constant-rule data";
+    ASSERT_GE(samples.back().first, change) << "the change was not read";
+    for (const auto& [domain, value] : samples)
+        ASSERT_EQ(value, domain < change ? 7.0 : 3.0) << "at the domain value " << domain << " (the change is at " << change << ")";
+
+    reader.release();
+    EXPECT_TRUE(waitUntil([&] { return peer.constantUnsubscribeRequestCount() >= 2; })) << "the constant-rule signal was not released";
+    EXPECT_TRUE(waitUntil([&] { return peer.valueUnsubscribeRequestCount() >= 2; })) << "the value signal was not released";
+}
