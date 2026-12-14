@@ -14,7 +14,9 @@
  * limitations under the License.
  */
 
+#include <algorithm>
 #include <cstdint>
+#include <cstring>
 #include <utility>
 
 #include <boost/asio/post.hpp>
@@ -133,7 +135,39 @@ void WsStreamingListener::onDataPacketReceived(DataPacketPtr packet)
         _lastDescriptor = descriptor;
     }
 
-    if (packet.getRawDataSize())
+    // A constant packet holds its first value, then each change as a 32-bit sample position and the value from there on.
+    // Each value is published with the domain value of its first sample and the number of samples it holds for.
+    if (descriptor.getRule().getType() == DataRuleType::Constant)
+        boost::asio::post(
+            _executor,
+            [localSignal = _localSignal, packet, offset]()
+            {
+                std::int64_t delta = 0;
+                if (const auto domainPacket = packet.getDomainPacket(); domainPacket.assigned())
+                    if (const auto rule = domainPacket.getDataDescriptor().getRule(); rule.getType() == DataRuleType::Linear)
+                        delta = rule.getParameters().get("delta");
+
+                const auto *bytes = static_cast<const std::uint8_t *>(packet.getRawData());
+                const std::size_t size = packet.getRawDataSize();
+                const std::size_t valueSize = packet.getDataDescriptor().getSampleSize();
+                const auto sampleCount = static_cast<std::uint32_t>(packet.getSampleCount());
+                std::uint32_t position = 0;
+
+                for (std::size_t value = 0; valueSize && value + valueSize <= size; value += valueSize + sizeof(std::uint32_t))
+                {
+                    // the value holds up to the position of the next change, or to the end of the packet
+                    std::uint32_t next = sampleCount;
+                    if (value + valueSize + sizeof(next) + valueSize <= size)
+                        std::memcpy(&next, bytes + value + valueSize, sizeof(next));
+                    next = std::min(next, sampleCount);
+
+                    if (next > position)
+                        localSignal->publish_data(offset + delta * position, next - position, bytes + value, valueSize);
+                    position = std::max(position, next);
+                }
+            });
+
+    else if (packet.getRawDataSize())
         // Capture the packet by value so its raw buffer stays alive until the handler runs
         boost::asio::post(
             _executor,

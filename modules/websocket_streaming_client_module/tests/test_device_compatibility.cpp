@@ -1775,3 +1775,81 @@ TEST_P(DeviceCompatibilityTest, HiddenStatusSignalKeepsTheSubscriptionWhenTheVal
     EXPECT_TRUE(waitUntil([&] { return peer.valueUnsubscribeRequestCount() >= 2; })) << "the subscription was not released";
     EXPECT_EQ(peer.constantUnsubscribeRequestCount(), 0u);
 }
+
+// An openDAQ LT server sends each value of a constant-rule signal at the value index of its first sample, and the client
+// reads it at that sample with the data of a value signal of the same table
+TEST(ConstantRuleSignal, IsReadWithAValueSignalOfItsTableFromAnOpenDaqServer)
+{
+    const auto timeDescriptor = DataDescriptorBuilder()
+        .setSampleType(SampleType::Int64)
+        .setRule(LinearDataRule(10, 0))
+        .setTickResolution(Ratio(1, 1000))
+        .setUnit(Unit("s", -1, "seconds", "time"))
+        .setName("Time")
+        .build();
+    const auto valueDescriptor =
+        DataDescriptorBuilder().setSampleType(SampleType::Float64).setName("Value").build();
+    const auto statusDescriptor =
+        DataDescriptorBuilder().setSampleType(SampleType::UInt64).setRule(ConstantDataRule()).setName("Status").build();
+
+    const auto serverInstance = Instance("[[none]]");
+    const auto context = serverInstance.getContext();
+    const FolderConfigPtr folder = serverInstance.getRootDevice().getItem("Sig");
+    const auto time = SignalWithDescriptor(context, timeDescriptor, folder, "Time");
+    const auto value = SignalWithDescriptor(context, valueDescriptor, folder, "Value");
+    const auto status = SignalWithDescriptor(context, statusDescriptor, folder, "Status");
+    value.setDomainSignal(time);
+    status.setDomainSignal(time);
+    folder.addItem(time);
+    folder.addItem(value);
+    folder.addItem(status);
+
+    auto config = PropertyObject();
+    config.addProperty(BoolProperty(websocket_streaming::PROPERTY_ENABLE_WS_STREAMING_PORT_SERVER, True));
+    config.addProperty(BoolProperty(websocket_streaming::PROPERTY_ENABLE_WS_CONTROL_PORT_SERVER, False));
+    config.addProperty(IntProperty(websocket_streaming::PROPERTY_WS_STREAMING_PORT_SERVER, 7692));
+    auto server = createWithImplementation<IServer, websocket_streaming::WsStreamingServer>(
+        serverInstance.getRootDevice(), config, context);
+
+    auto client = createClientInstance();
+    auto device = connectDevice(client, 7692);
+    auto valueReader = buildStreamReader(waitForSignal(device, "Value"));
+    auto statusReader = daq::StreamReaderBuilder()
+        .setSignal(waitForSignal(device, "Status"))
+        .setValueReadType(daq::SampleType::UInt64)
+        .setDomainReadType(daq::SampleType::Int64)
+        .setSkipEvents(true)
+        .build();
+
+    // each packet has 100 samples, in which the status is 2, and 5 from the 60th sample on; the status goes first, so
+    // that the client has its values when the value signal's data makes the packet's domain; packets sent before the
+    // subscribe are lost
+    std::vector<std::uint64_t> values(200);
+    std::vector<std::int64_t> domain(200);
+    SizeT read = 0;
+    std::int64_t offset = 0;
+    ASSERT_TRUE(waitUntil([&]
+    {
+        const auto domainPacket = DataPacket(timeDescriptor, 100, offset);
+        status.sendPacket(ConstantDataPacketWithDomain<std::uint64_t>(domainPacket, statusDescriptor, 100, 2, {{60, 5}}));
+        value.sendPacket(DataPacketWithDomain(domainPacket, valueDescriptor, 100));
+        offset += 1000;
+
+        readDomain(valueReader, 1000, 0ms);
+        SizeT count = values.size() - read;
+        statusReader.readWithDomain(values.data() + read, domain.data() + read, &count);
+        return (read += count) == values.size();
+    })) << "read " << read << " samples";
+
+    EXPECT_EQ(domain[0] % 1000, 0);
+    for (SizeT i = 0; i < read; ++i)
+    {
+        ASSERT_EQ(domain[i], domain[0] + 10 * static_cast<std::int64_t>(i)) << "sample " << i;
+        ASSERT_EQ(values[i], i % 100 < 60 ? 2u : 5u) << "sample " << i;
+    }
+
+    statusReader.release();
+    valueReader.release();
+    client.removeDevice(device);
+    server.stop();
+}
