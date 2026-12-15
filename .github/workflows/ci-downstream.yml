@@ -31,16 +31,8 @@ jobs:
       packages: >
         [
           {
-            "match-jobs": ["ubuntu-*-x86_64-*"],
-            "apt-install": ["libssl-dev"]
-          },
-          {
             "match-jobs": ["ubuntu-*-x86-*"],
-            "apt-install": ["libssl-dev:i386", "lld", "libx11-dev:i386", "libxi-dev:i386", "libxcursor-dev:i386", "libxrandr-dev:i386", "libgl-dev:i386", "libudev-dev:i386", "libfreetype6-dev:i386"]
-          },
-          {
-            "match-jobs": ["windows-*-x86-*"],
-            "run": "vcpkg install openssl:x86-windows; Add-Content -Path $env:GITHUB_PATH -Value C:\\vcpkg\\installed\\x86-windows\\bin -Encoding utf8"
+            "apt-install": ["lld", "libx11-dev:i386", "libxi-dev:i386", "libxcursor-dev:i386", "libxrandr-dev:i386", "libgl-dev:i386", "libudev-dev:i386", "libfreetype6-dev:i386"]
           }
         ]
       cmake-presets: >
@@ -48,10 +40,6 @@ jobs:
           {
             "configure-preset": "module",
             "test-preset": "module-test"
-          },
-          {
-            "match-jobs": ["windows-*-x86-*"],
-            "cache-variables": { "OPENSSL_ROOT_DIR": "C:/vcpkg/installed/x86-windows" }
           },
           {
             "match-jobs": ["ubuntu-*-x86-*"],

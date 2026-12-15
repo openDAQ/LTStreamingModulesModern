@@ -114,6 +114,10 @@ endif()
 
 add_subdirectory(external/boost)
 
+if (${REPO_OPTION_PREFIX}_ENABLE_TLS)
+    add_subdirectory(external/openssl)
+endif()
+
 add_subdirectory(external)
 add_subdirectory(shared)
 add_subdirectory(modules)
