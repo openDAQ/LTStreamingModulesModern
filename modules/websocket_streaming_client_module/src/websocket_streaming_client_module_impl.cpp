@@ -47,15 +47,14 @@ using namespace websocket_streaming;
 namespace
 {
 
-// The announced options this build of the client can connect over, in the order of the server
+// The announced options this build of the client can connect over, in the order of its types
 DictPtr<IString, ITransportOption> SupportedTransportOptions(const DictPtr<IString, ITransportOption>& announced)
 {
-    const auto known = DefaultLtTransportOptions();
     auto supported = Dict<IString, ITransportOption>();
-    for (const auto& [id, option] : announced)
+    for (const auto& [id, _] : DefaultLtTransportOptions())
     {
-        if (known.hasKey(id))
-            supported.set(id, option);
+        if (announced.hasKey(id))
+            supported.set(id, announced.get(id));
     }
 
     return supported;
@@ -280,7 +279,7 @@ Bool WebsocketStreamingClientModule::onCompleteServerCapability(const ServerCapa
             return true;
         }
 
-        if (supported.getCount() != announced.getCount())
+        if (supported.getKeyList() != announced.getKeyList())
             target.setAvailableTransportOptions(supported);
     }
 
