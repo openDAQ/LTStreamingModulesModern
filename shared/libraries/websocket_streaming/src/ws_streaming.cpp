@@ -826,6 +826,18 @@ void WsStreaming::resolveStatusEntry(const std::shared_ptr<WsStreamingRemoteSign
         // the link goes first, so that the status signal finds its domain; if its metadata has not arrived yet, its later
         // arrival publishes it
         auto statusEntry = createSignalEntry(statusSignal);
+
+        // This signal may already have a status: a constant-rule signal of its table that pairTableStatus() paired with it
+        // before this named one was known. The named one replaces it, so the old one is unlinked. If the old one is being
+        // read and this signal is not, this signal's subscription was started only for the old one; nobody needs it now, so
+        // it is stopped.
+        if (const auto previous = entry->statusEntry; previous && previous != statusEntry)
+        {
+            previous->statusOf.reset();
+            if (previous->isSubscribed && !entry->isSubscribed)
+                stopStream(entry);
+        }
+
         statusEntry->statusOf = entry;
         entry->statusEntry = statusEntry;
         if (!statusSignal->metadata().json().empty())
