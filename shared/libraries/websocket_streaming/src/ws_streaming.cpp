@@ -628,6 +628,11 @@ void WsStreaming::onRemoteSignalMetadataChanged(std::weak_ptr<WsStreamingRemoteS
         entry->descriptor = metadataToDescriptor(entry->ptr->metadata());
         entry->domainEntry = resolveDomainEntry(entry);
 
+        // a status signal has the domain of the signal it belongs to (see resolveDomainEntry()), also when that signal is
+        // described again with another one: the status's packets are sent with that domain signal's packets
+        if (entry->statusEntry)
+            entry->statusEntry->domainEntry = entry->domainEntry;
+
         // constant-rule values cached with another sample size, or for a signal that no longer has constant rule, do not fit the
         // new descriptor
         if (!entry->constantValues.empty()
