@@ -616,8 +616,12 @@ void WsStreaming::onRemoteSignalMetadataChanged(std::weak_ptr<WsStreamingRemoteS
         entry->descriptor = metadataToDescriptor(entry->ptr->metadata());
         entry->domainEntry = resolveDomainEntry(entry);
 
-        // constant-rule values kept with another sample size do not fit the new descriptor
-        if (!entry->constantValues.empty() && entry->constantValues.begin()->second.size() != entry->descriptor.getSampleSize())
+        // constant-rule values cached with another sample size, or for a signal that no longer has constant rule, do not fit the
+        // new descriptor
+        if (!entry->constantValues.empty()
+                && (entry->constantValues.begin()->second.size() != entry->descriptor.getSampleSize()
+                    || !entry->descriptor.getRule().assigned()
+                    || entry->descriptor.getRule().getType() != DataRuleType::Constant))
             entry->constantValues.clear();
 
         if (entry->domainEntry)
