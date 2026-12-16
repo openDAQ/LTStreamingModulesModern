@@ -109,6 +109,9 @@ class FakeLtPeer
                                                                                 // the value from there on
             bool hiddenStatus = false;              // as the T100: CH1.status is not advertised, the value signal names it as
                                                     // its "status" and the device streams it with the value signal only
+            bool secondValueSignal = false;         // also advertise CH1.value2 in the table of CH1.value; then each period sends
+                                                    // two packets of CH1.value, then the two of CH1.value2 for the same samples,
+                                                    // as an openDAQ server sends the pending packets of one signal after another
         };
 
         explicit FakeLtPeer(Options options)
@@ -318,6 +321,8 @@ class FakeLtPeer
             nlohmann::json available = { valueSignalId };
             if (!options.constantValues.empty() && !options.hiddenStatus)
                 available.push_back(constantSignalId);
+            if (options.secondValueSignal)
+                available.push_back(value2SignalId);
             peer->send_metadata(0, "available", {{ "signalIds", available }});
         }
 
@@ -455,6 +460,7 @@ class FakeLtPeer
 
                 valueSubscribed = true;
                 streamStart = sampleIndexNow();
+                nextValueIndex = streamStart;
                 {
                     std::scoped_lock lock(mutex);
                     lastStreamStartIndex = streamStart;
@@ -485,6 +491,15 @@ class FakeLtPeer
                     sendConstantValues();
             }
 
+            else if (rpcMethod == "FAKE.subscribe" && signalId == value2SignalId)
+            {
+                // starts at the next packet of CH1.value, so the packets of both signals cover the same samples
+                value2Subscribed = true;
+                reply(result(id));
+                peer->send_metadata(value2Signo, "subscribe", {{ "signalId", value2SignalId }});
+                sendValueMetadata(value2Signo, value2SignalId, nextValueIndex);
+            }
+
             else if (rpcMethod == "FAKE.subscribe" && signalId == timeSignalId)
             {
                 std::scoped_lock lock(mutex);
@@ -506,6 +521,14 @@ class FakeLtPeer
                     constantSubscribed = false;
                     reply(result(id));
                     peer->send_metadata(constantSigno, "unsubscribe", nlohmann::json::object());
+                    return;
+                }
+
+                if (signalId == value2SignalId)
+                {
+                    value2Subscribed = false;
+                    reply(result(id));
+                    peer->send_metadata(value2Signo, "unsubscribe", nlohmann::json::object());
                     return;
                 }
 
@@ -631,6 +654,18 @@ class FakeLtPeer
             if (options.explicitTime)
                 peer->send_data(timeSigno, boost::asio::buffer(timeSamples));
             peer->send_data(valueSigno, boost::asio::buffer(valueSamples));
+            nextValueIndex += static_cast<std::int64_t>(valueSamples.size());
+
+            if (options.secondValueSignal)
+            {
+                peer->send_data(valueSigno, boost::asio::buffer(valueSamples));
+                nextValueIndex += static_cast<std::int64_t>(valueSamples.size());
+                if (value2Subscribed)
+                {
+                    peer->send_data(value2Signo, boost::asio::buffer(valueSamples));
+                    peer->send_data(value2Signo, boost::asio::buffer(valueSamples));
+                }
+            }
 
             dataTimer.expires_after(20ms);
             dataTimer.async_wait(
@@ -656,29 +691,29 @@ class FakeLtPeer
             if (options.timeMetadataBeforeValue)
             {
                 sendTimeMetadata();
-                sendValueMetadata();
+                sendValueMetadata(valueSigno, valueSignalId, streamStart);
             }
             else
             {
-                sendValueMetadata();
+                sendValueMetadata(valueSigno, valueSignalId, streamStart);
                 sendTimeMetadata();
             }
         }
 
-        void sendValueMetadata()
+        void sendValueMetadata(unsigned signo, const std::string& signalId, std::int64_t valueIndex)
         {
             nlohmann::json related = {
                 { { "type", options.relationType }, { "signalId", timeSignalId } },
             };
-            if (options.hiddenStatus)
+            if (options.hiddenStatus && signalId == valueSignalId)
                 related.push_back({ { "type", "status" }, { "signalId", constantSignalId } });
 
             nlohmann::json metadata = {
                 { "tableId", tableId },
-                { "valueIndex", streamStart },
+                { "valueIndex", valueIndex },
                 { "relatedSignals", related },
                 { "definition", {
-                    { "name", valueSignalId },
+                    { "name", signalId },
                     { "rule", "explicit" },
                     { "dataType", "real32" },
                 } },
@@ -687,7 +722,7 @@ class FakeLtPeer
             if (options.rejectValueMetadata)
                 metadata["definition"]["resolution"] = { { "num", 1 }, { "denom", 0 } };
 
-            peer->send_metadata(valueSigno, "signal", metadata);
+            peer->send_metadata(signo, "signal", metadata);
         }
 
         void sendTimeMetadata()
@@ -737,9 +772,11 @@ class FakeLtPeer
         const std::string valueSignalId = "CH1.value";
         const std::string timeSignalId = "CH1.time";
         const std::string constantSignalId = "CH1.status";
+        const std::string value2SignalId = "CH1.value2";
         static constexpr unsigned valueSigno = 1;
         static constexpr unsigned timeSigno = 2;
         static constexpr unsigned constantSigno = 3;
+        static constexpr unsigned value2Signo = 4;
 
         Options options;
 
@@ -772,6 +809,8 @@ class FakeLtPeer
 
         bool valueSubscribed = false;  // only touched on the ioc thread
         bool constantSubscribed = false;  // only touched on the ioc thread
+        bool value2Subscribed = false;    // only touched on the ioc thread
+        std::int64_t nextValueIndex = 0;  // the sample index of the next packet of CH1.value; only touched on the ioc thread
         bool unsubscribing = false;    // an answered unsubscribe has not run yet; only touched on the ioc thread
         bool timeMetadataReleased = false;  // only touched on the ioc thread
 
@@ -1852,4 +1891,31 @@ TEST_P(DeviceCompatibilityTest, ReadStatusSurvivesValueSignalReadvertise)
 
     reader.release();
     EXPECT_TRUE(waitUntil([&] { return peer.valueUnsubscribeRequestCount() >= 3; })) << "the value signal was not released";
+}
+
+// When several value signals share the table of a constant-rule signal, a server can send the data of one ahead of the
+// other's (an openDAQ server sends the pending packets of one signal after another). The late signal's data makes domain
+// packets for samples the constant-rule signal got already; it gets no packet for them, so its domain values only go forward.
+// No real device has shown this so far: the LT devices tested have one value signal per table.
+TEST_P(DeviceCompatibilityTest, ConstantSignalSkipsLateDomainPackets)
+{
+    auto options = peerOptions();
+    options.streamData = true;
+    options.constantValues = { { 0, 7 } };
+    options.secondValueSignal = true;
+    FakeLtPeer peer(options);
+
+    auto [instance, device, signals] = connectAndWaitForSignals(peer, 4);
+    ASSERT_EQ(signals.getCount(), 4u);
+
+    auto valueReader = buildStreamReader(findSignalByName(signals, "CH1.value"));
+    auto value2Reader = buildStreamReader(findSignalByName(signals, "CH1.value2"));
+    ASSERT_TRUE(waitUntil([&] { return peer.subscribeRequestCount() >= 2; })) << "the value signal was not subscribed";
+
+    auto constantReader = buildStreamReader(findSignalByName(signals, "CH1.status"));
+    const auto samples = readUntilDomain(constantReader, peer.lastStreamStart() + 3000, 10s);
+
+    ASSERT_FALSE(samples.empty()) << "no constant-rule data";
+    for (std::size_t i = 1; i < samples.size(); ++i)
+        ASSERT_GT(samples[i].first, samples[i - 1].first) << "the domain value goes back at sample " << i;
 }

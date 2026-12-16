@@ -19,6 +19,7 @@
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <optional>
 #include <vector>
 
 #include <opendaq/opendaq.h>
@@ -66,6 +67,13 @@ struct WsStreamingRemoteSignalEntry
      * of the signal's table, and dropped once a later value holds at the start of such a packet.
      */
     std::map<std::int64_t, std::vector<std::uint8_t>> constantValues;
+
+    /**
+     * The domain value at which the last packet of a constant-rule signal ended. When several value signals share the
+     * table, a server can send the data of one signal ahead of the other's, and the late one makes domain packets that
+     * start before this; the constant-rule signal gets no packet for those.
+     */
+    std::optional<std::int64_t> constantSentUntil;
 
     /**
      * The status signal of this signal: a constant-rule signal whose data does not tell how many samples a value holds for,

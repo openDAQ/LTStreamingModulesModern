@@ -416,6 +416,7 @@ void WsStreaming::subscribeRemoteSignal(const std::string& signalId)
         const auto& status = entry->statusEntry;
         entry->isSubscribed = true;
         entry->ackPending = true;
+        entry->constantSentUntil.reset();
 
         if (owner)
         {
@@ -623,6 +624,7 @@ void WsStreaming::onRemoteSignalMetadataChanged(std::weak_ptr<WsStreamingRemoteS
     try
     {
         entry->lastPacket = nullptr;
+        entry->constantSentUntil.reset();
         entry->descriptor = metadataToDescriptor(entry->ptr->metadata());
         entry->domainEntry = resolveDomainEntry(entry);
 
@@ -1016,6 +1018,10 @@ void WsStreaming::sendConstantPackets(
                 || constant->ackPending)
             continue;
 
+        // a packet for samples the signal got already: another value signal of the table made it, behind the one before
+        if (constant->constantSentUntil && start < *constant->constantSentUntil)
+            continue;
+
         // nothing is sent until the value that holds at the packet's first sample is known
         auto change = constant->constantValues.upper_bound(start);
         if (change == constant->constantValues.begin())
@@ -1042,6 +1048,7 @@ void WsStreaming::sendConstantPackets(
             values.data(),
             changeCount ? values.data() + valueSize : nullptr,
             changeCount)));
+        constant->constantSentUntil = end;
 
         // the value that holds at the end of the packet starts the next one
         constant->constantValues.erase(constant->constantValues.begin(), std::prev(change));
