@@ -239,10 +239,10 @@ class WsStreaming : public Streaming
         /*! @brief Makes a constant-rule signal the status of the explicit-rule signal of its table, unless a signal already names its status. */
         void pairTableStatus(const std::shared_ptr<WsStreamingRemoteSignalEntry>& entry);
 
-        /*! @brief Sends a subscribe of the signal to the device; while the device still runs an unsubscribe of it, the subscribe waits for its ack. */
+        /*! @brief Sends a subscribe of the signal to the device, unless its subscription is started already; while the device still runs an unsubscribe of it, the subscribe waits for its ack. */
         void startStream(const std::shared_ptr<WsStreamingRemoteSignalEntry>& entry);
 
-        /*! @brief Sends an unsubscribe of the signal to the device, after a subscribe that is waiting. */
+        /*! @brief Sends an unsubscribe of the signal to the device, after a subscribe that is waiting, if startStream() started its subscription. */
         void stopStream(const std::shared_ptr<WsStreamingRemoteSignalEntry>& entry);
 
         /*! @brief Registers a signal with openDAQ, links the published signals that use it as their domain and ends its initial-fetch subscription. */

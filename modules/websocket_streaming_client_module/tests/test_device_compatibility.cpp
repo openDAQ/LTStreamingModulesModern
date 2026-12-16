@@ -233,6 +233,20 @@ class FakeLtPeer
                 });
         }
 
+        // Withdraws the value signal, which ends its stream, and advertises it again
+        void readvertiseValueSignal()
+        {
+            boost::asio::post(ioc,
+                [this]
+                {
+                    if (!peer)
+                        return;
+                    valueSubscribed = false;
+                    peer->send_metadata(0, "unavailable", {{ "signalIds", { valueSignalId } }});
+                    peer->send_metadata(0, "available", {{ "signalIds", { valueSignalId } }});
+                });
+        }
+
         // Sends the withheld time signal's metadata now, and with every later subscribe of the value signal
         void releaseTimeMetadata()
         {
@@ -1805,4 +1819,37 @@ TEST_P(DeviceCompatibilityTest, AdvertisedConstantSignalReadAloneDeliversItsValu
     reader.release();
     EXPECT_TRUE(waitUntil([&] { return peer.constantUnsubscribeRequestCount() >= 2; })) << "the constant-rule signal was not released";
     EXPECT_TRUE(waitUntil([&] { return peer.valueUnsubscribeRequestCount() >= 2; })) << "the value signal was not released";
+}
+
+// A status signal paired with its value signal while it is read already, here after the device advertises the value signal
+// again, starts the value signal's subscription on the device, from whose data it gets its packets.
+// This is an edge case that no real device has shown so far.
+TEST_P(DeviceCompatibilityTest, ReadStatusSurvivesValueSignalReadvertise)
+{
+    auto options = peerOptions();
+    options.streamData = true;
+    options.constantValues = { { 0, 7 }, { 250, 3 } };
+    FakeLtPeer peer(options);
+
+    auto [instance, device, signals] = connectAndWaitForSignals(peer, 3);
+    ASSERT_EQ(signals.getCount(), 3u);
+    ASSERT_TRUE(waitUntil([&] { return peer.valueUnsubscribeRequestCount() >= 1 && peer.constantUnsubscribeRequestCount() >= 1; }));
+
+    auto reader = buildStreamReader(findSignalByName(signals, "CH1.status"));
+    ASSERT_TRUE(waitUntil([&] { return peer.subscribeRequestCount() >= 2; })) << "the value signal was not subscribed";
+    ASSERT_FALSE(readUntilDomain(reader, peer.lastStreamStart() + 300, 10s).empty()) << "no constant-rule data";
+
+    // the value signal's fetch after it is advertised again, then the subscription for the status
+    peer.readvertiseValueSignal();
+    ASSERT_TRUE(waitUntil([&] { return peer.valueUnsubscribeRequestCount() >= 2; })) << "the value signal was not fetched again";
+    ASSERT_TRUE(waitUntil([&] { return peer.subscribeRequestCount() >= 4; })) << "the value signal was not subscribed for the status";
+
+    const auto samples = readUntilDomain(reader, peer.lastStreamStart() + 300, 10s);
+    const std::int64_t change = peer.lastStreamStart() + 250;
+
+    ASSERT_FALSE(samples.empty()) << "no constant-rule data after the value signal was advertised again";
+    ASSERT_GE(samples.back().first, change) << "the change was not read";
+
+    reader.release();
+    EXPECT_TRUE(waitUntil([&] { return peer.valueUnsubscribeRequestCount() >= 3; })) << "the value signal was not released";
 }

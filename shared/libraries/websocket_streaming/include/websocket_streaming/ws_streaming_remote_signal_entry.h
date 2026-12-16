@@ -93,6 +93,7 @@ struct WsStreamingRemoteSignalEntry
     bool isDomain = false;      /**< Another signal uses this one as its domain signal. */
     bool advertised = false;    /**< The device lists the signal as available, so it has a subscription of its own. */
     bool streamAckPending = false; /**< A subscribe of the signal was sent to the device, and the device has not acked it yet. */
+    bool streamStarted = false; /**< startStream() started the signal's subscription on the device, and stopStream() has not stopped it. */
 };
 
 END_NAMESPACE_OPENDAQ_WEBSOCKET_STREAMING

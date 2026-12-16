@@ -504,6 +504,12 @@ void WsStreaming::unsubscribeRemoteSignal(const std::string& signalId)
 
 void WsStreaming::startStream(const std::shared_ptr<WsStreamingRemoteSignalEntry>& entry)
 {
+    // ws-streaming counts subscribe() and unsubscribe() calls and sends a request only when the count goes from 0 to 1 or from
+    // 1 to 0. An unsubscribe() without a subscribe() before it would make the count wrap, and the device would then get no
+    // later subscribe. So a subscription is started only if it is not started yet, and stopped only if it is started.
+    if (std::exchange(entry->streamStarted, true))
+        return;
+
     // A device can ack an unsubscribe before it has run it, and drops a subscribe that arrives in the meantime. So while
     // the signal is still subscribed on the device, the subscribe waits for the unsubscribed ack. A domain signal does not
     // wait: the device keeps it subscribed for its value signals, so that ack never comes.
@@ -515,6 +521,10 @@ void WsStreaming::startStream(const std::shared_ptr<WsStreamingRemoteSignalEntry
 
 void WsStreaming::stopStream(const std::shared_ptr<WsStreamingRemoteSignalEntry>& entry)
 {
+    // see startStream()
+    if (!std::exchange(entry->streamStarted, false))
+        return;
+
     // a waiting subscribe is sent first, so the device gets every request in order and a missing ack delays at most one subscribe
     if (std::exchange(entry->subscribeHeld, false))
         entry->ptr->subscribe();
@@ -857,9 +867,15 @@ void WsStreaming::pairTableStatus(const std::shared_ptr<WsStreamingRemoteSignalE
         else
             continue;
 
-        LOG_D("Signal {} is taken as the status of signal {} of its table",
-            entry->statusEntry ? entry->statusEntry->ptr->id() : entry->ptr->id(),
-            entry->statusEntry ? entry->ptr->id() : other->ptr->id());
+        const auto& owner = isOwner ? entry : other;
+        const auto& status = owner->statusEntry;
+        LOG_D("Signal {} is taken as the status of signal {} of its table", status->ptr->id(), owner->ptr->id());
+
+        // The status may be read already: openDAQ subscribed it before this pairing, so subscribeRemoteSignal() found no owner
+        // and started only the status's own subscription. Its packets need the owner's data, so the owner's subscription is
+        // started now. When the status is unsubscribed, unsubscribeRemoteSignal() stops it again.
+        if (status->isSubscribed && !owner->isSubscribed)
+            startStream(owner);
         return;
     }
 }
