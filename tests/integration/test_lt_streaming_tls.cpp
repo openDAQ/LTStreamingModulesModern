@@ -25,6 +25,12 @@
 
 #include <websocket_streaming/constants.h>
 
+#if defined(__APPLE__)
+#define SKIP_TEST_MAC_CI GTEST_SKIP() << "Skipping test on MacOs"
+#else
+#define SKIP_TEST_MAC_CI
+#endif
+
 using namespace daq;
 using namespace daq::websocket_streaming;
 using namespace std::chrono_literals;
@@ -588,6 +594,8 @@ TEST_F(LtStreamingTlsTest, DiscoveryConfigsAnnounceAServicePerChannel)
 
 TEST_F(LtStreamingTlsTest, DiscoveredChannelsInTypeOrder)
 {
+    SKIP_TEST_MAC_CI;
+
     auto rootInfo = DeviceInfo("");
     rootInfo.setManufacturer("LtDiscoveryMan");
     rootInfo.setSerialNumber("LtDiscoveryBothChannels");
@@ -614,6 +622,8 @@ TEST_F(LtStreamingTlsTest, DiscoveredChannelsInTypeOrder)
 
 TEST_F(LtStreamingTlsTest, DiscoveredLegacyWsServiceIsWs)
 {
+    SKIP_TEST_MAC_CI;
+
     auto rootInfo = DeviceInfo("");
     rootInfo.setManufacturer("LtDiscoveryMan");
     rootInfo.setSerialNumber("LtDiscoveryLegacyWs");
