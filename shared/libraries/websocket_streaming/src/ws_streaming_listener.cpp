@@ -15,7 +15,9 @@
  */
 
 #include <cstdint>
+#include <cstring>
 #include <utility>
+#include <vector>
 
 #include <boost/asio/post.hpp>
 
@@ -133,6 +135,11 @@ void WsStreamingListener::onDataPacketReceived(DataPacketPtr packet)
         _lastDescriptor = descriptor;
     }
 
+    if (descriptor.assigned()
+            && descriptor.getRule().assigned()
+            && descriptor.getRule().getType() == DataRuleType::Constant)
+        return publishConstantValues(packet, descriptor, offset);
+
     if (packet.getRawDataSize())
         // Capture the packet by value so its raw buffer stays alive until the handler runs
         boost::asio::post(
@@ -145,6 +152,50 @@ void WsStreamingListener::onDataPacketReceived(DataPacketPtr packet)
                     packet.getRawData(),
                     packet.getRawDataSize());
             });
+}
+
+// The raw data of an openDAQ constant packet is the value at the first sample, then the uint32 sample position and the
+// value of each change in the packet. Each value is published with the domain value of its sample: the packet's offset
+// plus the position times the delta of the linear-rule domain signal. ws-streaming sends a value only if it changed,
+// with the value index of that domain value, as the specification lays out constant-rule data.
+void WsStreamingListener::publishConstantValues(
+    const DataPacketPtr& packet,
+    const DataDescriptorPtr& descriptor,
+    std::int64_t offset)
+{
+    const auto sampleSize = descriptor.getSampleSize();
+    const auto rawSize = packet.getRawDataSize();
+    if (!sampleSize || rawSize < sampleSize)
+        return;
+
+    // @todo an explicit-rule domain signal has no delta: every value is placed at the packet's offset
+    std::int64_t delta = 0;
+    if (auto domainPacket = packet.getDomainPacket(); domainPacket.assigned())
+        if (auto rule = domainPacket.getDataDescriptor().getRule();
+                rule.assigned() && rule.getType() == DataRuleType::Linear)
+            delta = rule.getParameters().get("delta");
+
+    const auto *raw = static_cast<const std::uint8_t *>(packet.getRawData());
+    std::vector<std::pair<std::int64_t, std::vector<std::uint8_t>>> values;
+    values.emplace_back(offset, std::vector<std::uint8_t>(raw, raw + sampleSize));
+
+    for (std::size_t at = sampleSize; at + sizeof(std::uint32_t) + sampleSize <= rawSize;
+            at += sizeof(std::uint32_t) + sampleSize)
+    {
+        std::uint32_t position;
+        std::memcpy(&position, raw + at, sizeof(position));
+        const auto *value = raw + at + sizeof(position);
+        values.emplace_back(offset + delta * static_cast<std::int64_t>(position),
+                            std::vector<std::uint8_t>(value, value + sampleSize));
+    }
+
+    boost::asio::post(
+        _executor,
+        [localSignal = _localSignal, values = std::move(values)]()
+        {
+            for (const auto& [domainValue, value] : values)
+                localSignal->publish_constant_data(domainValue, value.data(), value.size());
+        });
 }
 
 void WsStreamingListener::onEventPacketReceived(EventPacketPtr packet)
