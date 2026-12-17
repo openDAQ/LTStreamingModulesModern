@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <cstring>
 #include <functional>
+#include <iterator>
 #include <memory>
 #include <string>
 #include <utility>
@@ -406,14 +407,46 @@ void WsStreaming::subscribeRemoteSignal(const std::string& signalId)
 
         LOG_I("Found signal, subscribing");
 
-        // A device can answer an unsubscribe before it has run it, and drops a subscribe that reaches it until then. While
-        // the device reports the signal subscribed, the subscribe waits for the unsubscribe ack. A domain signal does not
-        // wait: the device keeps it subscribed for its value signals, so no ack is on its way.
-        signalIt->second->subscribeHeld = !signalIt->second->isDomain && signalIt->second->ptr->is_subscribed();
-        if (!signalIt->second->subscribeHeld)
-            signalIt->second->ptr->subscribe();
-        signalIt->second->isSubscribed = true;
-        signalIt->second->ackPending = true;
+        // A status signal gets its packets from the data of the signal it belongs to (its owner), so the owner's subscription
+        // on the device is started when the first of the two is read and stopped when neither is. A hidden status has no
+        // subscription of its own: the owner's subscription streams it, and its ack is the owner's ack. An advertised status
+        // also has its own subscription, and is acked by that one.
+        const auto& entry = signalIt->second;
+        const auto owner = entry->statusOf.lock();
+        const auto& status = entry->statusEntry;
+        entry->isSubscribed = true;
+        entry->ackPending = true;
+        entry->constantSentUntil.reset();
+
+        if (owner)
+        {
+            if (owner->isSubscribed && !entry->advertised)
+            {
+                // the owner's subscription is already started: ack now, or when the device acks it
+                entry->ackPending = owner->streamAckPending;
+                if (!entry->ackPending)
+                    triggerSubscribeAck(signalId, true);
+            }
+            else if (!owner->isSubscribed)
+            {
+                startStream(owner);
+            }
+
+            if (entry->advertised)
+                startStream(entry);
+            return;
+        }
+
+        // the subscription is already started for the status: ack now, or when the device acks it
+        if (status && status->isSubscribed)
+        {
+            entry->ackPending = entry->streamAckPending;
+            if (!entry->ackPending)
+                triggerSubscribeAck(signalId, true);
+            return;
+        }
+
+        startStream(entry);
     }
 
     else
@@ -437,18 +470,66 @@ void WsStreaming::unsubscribeRemoteSignal(const std::string& signalId)
 
         LOG_I("Found signal, unsubscribing");
 
-        // a held subscribe goes out first: the device gets every request, so an unsubscribe it never acks holds back one subscribe only
-        if (std::exchange(signalIt->second->subscribeHeld, false))
-            signalIt->second->ptr->subscribe();
-        signalIt->second->ptr->unsubscribe();
-        signalIt->second->isSubscribed = false;
-        signalIt->second->ackPending = true;
+        // a status signal shares the subscription of the signal it belongs to (see subscribeRemoteSignal())
+        const auto& entry = signalIt->second;
+        const auto owner = entry->statusOf.lock();
+        const auto& status = entry->statusEntry;
+        entry->isSubscribed = false;
+        entry->ackPending = true;
+
+        if (owner)
+        {
+            if (entry->advertised)
+                stopStream(entry);
+            if (!owner->isSubscribed)
+                stopStream(owner);
+        }
+
+        // the subscription stays started for the other one: nothing goes to the device, so the ack is given here
+        if ((owner && owner->isSubscribed && !entry->advertised) || (status && status->isSubscribed))
+        {
+            entry->ackPending = false;
+            triggerSubscribeAck(signalId, false);
+        }
+        else if (!owner)
+        {
+            stopStream(entry);
+        }
     }
 
     else
     {
         LOG_E("No such signal");
     }
+}
+
+void WsStreaming::startStream(const std::shared_ptr<WsStreamingRemoteSignalEntry>& entry)
+{
+    // ws-streaming counts subscribe() and unsubscribe() calls and sends a request only when the count goes from 0 to 1 or from
+    // 1 to 0. An unsubscribe() without a subscribe() before it would make the count wrap, and the device would then get no
+    // later subscribe. So a subscription is started only if it is not started yet, and stopped only if it is started.
+    if (std::exchange(entry->streamStarted, true))
+        return;
+
+    // A device can ack an unsubscribe before it has run it, and drops a subscribe that arrives in the meantime. So while
+    // the signal is still subscribed on the device, the subscribe waits for the unsubscribed ack. A domain signal does not
+    // wait: the device keeps it subscribed for its value signals, so that ack never comes.
+    entry->streamAckPending = true;
+    entry->subscribeHeld = !entry->isDomain && entry->ptr->is_subscribed();
+    if (!entry->subscribeHeld)
+        entry->ptr->subscribe();
+}
+
+void WsStreaming::stopStream(const std::shared_ptr<WsStreamingRemoteSignalEntry>& entry)
+{
+    // see startStream()
+    if (!std::exchange(entry->streamStarted, false))
+        return;
+
+    // a waiting subscribe is sent first, so the device gets every request in order and a missing ack delays at most one subscribe
+    if (std::exchange(entry->subscribeHeld, false))
+        entry->ptr->subscribe();
+    entry->ptr->unsubscribe();
 }
 
 void WsStreaming::onConnected(
@@ -495,6 +576,7 @@ void WsStreaming::onRemoteSignalAvailable(wss::remote_signal_ptr signal)
     LOG_I("Signal available: {}", signal->id());
 
     auto entry = createSignalEntry(signal);
+    entry->advertised = true;
 
     // a reused entry (a hidden domain signal the device later advertises) needs no new fetch:
     // it is already published, has its metadata, or a fetch is already in flight
@@ -515,12 +597,20 @@ void WsStreaming::onRemoteSignalSubscribed(std::weak_ptr<WsStreamingRemoteSignal
 
     LOG_I("Signal subscribed: {}", entry->ptr->id());
 
+    // a hidden status signal has no subscription of its own: it is acked below, with the signal it belongs to
+    if (entry->statusOf.lock() && !entry->advertised)
+        return;
+
+    entry->streamAckPending = false;
+
     // acks of the fetch do not reach openDAQ; after back-to-back requests, an earlier request's ack can answer the latest
-    if (entry->isSubscribed && entry->ackPending)
-    {
-        entry->ackPending = false;
-        triggerSubscribeAck(entry->ptr->id(), true);
-    }
+    const auto hiddenStatus = entry->statusEntry && !entry->statusEntry->advertised ? entry->statusEntry : nullptr;
+    for (const auto& acked : { entry, hiddenStatus })
+        if (acked && acked->isSubscribed && acked->ackPending)
+        {
+            acked->ackPending = false;
+            triggerSubscribeAck(acked->ptr->id(), true);
+        }
 }
 
 void WsStreaming::onRemoteSignalMetadataChanged(std::weak_ptr<WsStreamingRemoteSignalEntry> weakEntry)
@@ -534,8 +624,22 @@ void WsStreaming::onRemoteSignalMetadataChanged(std::weak_ptr<WsStreamingRemoteS
     try
     {
         entry->lastPacket = nullptr;
+        entry->constantSentUntil.reset();
         entry->descriptor = metadataToDescriptor(entry->ptr->metadata());
         entry->domainEntry = resolveDomainEntry(entry);
+
+        // a status signal has the domain of the signal it belongs to (see resolveDomainEntry()), also when that signal is
+        // described again with another one: the status's packets are sent with that domain signal's packets
+        if (entry->statusEntry)
+            entry->statusEntry->domainEntry = entry->domainEntry;
+
+        // constant-rule values cached with another sample size, or for a signal that no longer has constant rule, do not fit the
+        // new descriptor
+        if (!entry->constantValues.empty()
+                && (entry->constantValues.begin()->second.size() != entry->descriptor.getSampleSize()
+                    || !entry->descriptor.getRule().assigned()
+                    || entry->descriptor.getRule().getType() != DataRuleType::Constant))
+            entry->constantValues.clear();
 
         if (entry->domainEntry)
         {
@@ -546,6 +650,10 @@ void WsStreaming::onRemoteSignalMetadataChanged(std::weak_ptr<WsStreamingRemoteS
         {
             LOG_D("Signal {} domain now points to nullptr", entry->ptr->id());
         }
+
+        // after the domain: a status signal has the domain of the signal it belongs to
+        resolveStatusEntry(entry);
+        pairTableStatus(entry);
     }
 
     catch (const std::exception& ex)
@@ -626,6 +734,11 @@ void WsStreaming::publishSignalEntry(const std::shared_ptr<WsStreamingRemoteSign
 std::shared_ptr<WsStreamingRemoteSignalEntry> WsStreaming::resolveDomainEntry(
     const std::shared_ptr<WsStreamingRemoteSignalEntry>& entry)
 {
+    // a status signal names no domain signal, and its table ID need not be a signal ID: it has the domain of the signal
+    // it belongs to
+    if (const auto owner = entry->statusOf.lock())
+        return owner->domainEntry;
+
     std::string tableId = entry->ptr->metadata().table_id();
 
     if (tableId.empty() || tableId == entry->ptr->id())
@@ -681,6 +794,111 @@ std::shared_ptr<WsStreamingRemoteSignalEntry> WsStreaming::resolveDomainEntry(
     return domainEntry;
 }
 
+void WsStreaming::resolveStatusEntry(const std::shared_ptr<WsStreamingRemoteSignalEntry>& entry)
+{
+    const auto& metadataJson = entry->ptr->metadata().json();
+    const auto relatedIt = metadataJson.find("relatedSignals");
+    if (relatedIt == metadataJson.end() || !relatedIt->is_array())
+        return;
+
+    for (const auto& related : *relatedIt)
+    {
+        if (!related.is_object()
+                || related.value("type", std::string()) != "status"
+                || !related.contains("signalId")
+                || !related["signalId"].is_string())
+            continue;
+
+        const std::string statusSignalId = related["signalId"];
+
+        // known already: the linked status signal, or a signal the device advertises, which has a subscription of its own
+        if (statusSignalId == entry->ptr->id() || signals.count(statusSignalId) || !wsConnection)
+            return;
+
+        // the device does not advertise a status signal: the connection knows it from the device's subscribe of it, which
+        // comes with the subscribe of the signal it belongs to
+        auto statusSignal = wsConnection->find_remote_signal(statusSignalId);
+        if (!statusSignal)
+            return;
+
+        LOG_D("Discovered hidden status signal {} of signal {}", statusSignalId, entry->ptr->id());
+
+        // the link goes first, so that the status signal finds its domain; if its metadata has not arrived yet, its later
+        // arrival publishes it
+        auto statusEntry = createSignalEntry(statusSignal);
+
+        // This signal may already have a status: a constant-rule signal of its table that pairTableStatus() paired with it
+        // before this named one was known. The named one replaces it, so the old one is unlinked. If the old one is being
+        // read and this signal is not, this signal's subscription was started only for the old one; nobody needs it now, so
+        // it is stopped.
+        if (const auto previous = entry->statusEntry; previous && previous != statusEntry)
+        {
+            previous->statusOf.reset();
+            if (previous->isSubscribed && !entry->isSubscribed)
+                stopStream(entry);
+        }
+
+        statusEntry->statusOf = entry;
+        entry->statusEntry = statusEntry;
+        if (!statusSignal->metadata().json().empty())
+            onRemoteSignalMetadataChanged(statusEntry);
+
+        return;  // first status entry wins
+    }
+}
+
+void WsStreaming::pairTableStatus(const std::shared_ptr<WsStreamingRemoteSignalEntry>& entry)
+{
+    // A device that names no status signal (HBK 3070) still has a constant-rule signal in the table of a value signal, and
+    // its data does not tell how many samples a value holds for. It is taken as the status of the table's explicit-rule
+    // signal, whose data gives the samples. Signals of one table have the same domain signal; when the table has several
+    // explicit-rule signals, the first one found is taken.
+    const auto ruleOf = [](const std::shared_ptr<WsStreamingRemoteSignalEntry>& signal)
+    {
+        return signal->descriptor.assigned() && signal->descriptor.getRule().assigned()
+            ? signal->descriptor.getRule().getType()
+            : DataRuleType::Other;
+    };
+
+    if (!entry->domainEntry)
+        return;
+
+    const bool isStatus = ruleOf(entry) == DataRuleType::Constant && !entry->statusOf.lock();
+    const bool isOwner = ruleOf(entry) == DataRuleType::Explicit && !entry->statusEntry;
+    if (!isStatus && !isOwner)
+        return;
+
+    for (const auto& [id, other] : signals)
+    {
+        if (other == entry || other->domainEntry != entry->domainEntry)
+            continue;
+
+        if (isStatus && ruleOf(other) == DataRuleType::Explicit && !other->statusEntry)
+        {
+            entry->statusOf = other;
+            other->statusEntry = entry;
+        }
+        else if (isOwner && ruleOf(other) == DataRuleType::Constant && !other->statusOf.lock())
+        {
+            other->statusOf = entry;
+            entry->statusEntry = other;
+        }
+        else
+            continue;
+
+        const auto& owner = isOwner ? entry : other;
+        const auto& status = owner->statusEntry;
+        LOG_D("Signal {} is taken as the status of signal {} of its table", status->ptr->id(), owner->ptr->id());
+
+        // The status may be read already: openDAQ subscribed it before this pairing, so subscribeRemoteSignal() found no owner
+        // and started only the status's own subscription. Its packets need the owner's data, so the owner's subscription is
+        // started now. When the status is unsubscribed, unsubscribeRemoteSignal() stops it again.
+        if (status->isSubscribed && !owner->isSubscribed)
+            startStream(owner);
+        return;
+    }
+}
+
 void WsStreaming::onRemoteSignalDataReceived(
     std::weak_ptr<WsStreamingRemoteSignalEntry> weakEntry,
     std::int64_t domainValue,
@@ -692,9 +910,52 @@ void WsStreaming::onRemoteSignalDataReceived(
     if (!entry)
         return;
 
+    // A linear-rule signal (a time signal) has no samples on the wire: its data is only a value index and the domain value
+    // at that index, which ws-streaming applies to its table and then reports here with a sample count of 0. Its packets
+    // are made below instead, from the data of each value signal that uses it as the domain: offset and sample count come from
+    // that value signal data. A packet made here (from linear-rule) would have no samples, and it would also become the time signal's last packet,
+    // which the next data of another signal of the table compares with to share the domain packet rather of making a new one.
+    if (entry->descriptor.assigned()
+            && entry->descriptor.getRule().assigned()
+            && entry->descriptor.getRule().getType() == DataRuleType::Linear)
+        return;
+
+    // A constant-rule signal has no sample count on the wire either: its data is a value and the domain value from which it
+    // holds. It makes no packet here; the value is kept, and its packets are made with the domain packets of its table below.
+    // While the signal is not read only the latest value is kept, which is the one a later read starts with; while it is
+    // read but no value signal of its table makes domain packets, the oldest values go.
+    if (entry->descriptor.assigned()
+            && entry->descriptor.getRule().assigned()
+            && entry->descriptor.getRule().getType() == DataRuleType::Constant)
+    {
+        if (!entry->isSubscribed)
+            entry->constantValues.clear();
+        else if (entry->constantValues.size() >= 1024)
+            entry->constantValues.erase(entry->constantValues.begin());
+
+        const auto *bytes = static_cast<const std::uint8_t *>(data);
+        entry->constantValues[domainValue].assign(bytes, bytes + size);
+        return;
+    }
+
     // readers get data once an ack follows openDAQ's latest subscribe, so the fetch's stream causes no gap; after back-to-back
     // requests that ack can be an earlier one's, which shows as one gap; domain signals, never subscribed by openDAQ, always pass
-    if (!entry->descriptor.assigned() || (!entry->isDomain && (!entry->isSubscribed || entry->ackPending)))
+    const bool passes = entry->isDomain || (entry->isSubscribed && !entry->ackPending);
+
+    // the data of a signal that is not read still makes the domain packets of its table while a constant-rule signal of the
+    // table is read, such as its status signal, which the device streams only with it
+    const auto feedsConstants = [&]
+    {
+        if (!entry->domainEntry)
+            return false;
+        for (const auto& [id, constant] : signals)
+            if (constant->domainEntry == entry->domainEntry && !constant->constantValues.empty()
+                    && constant->isSubscribed && !constant->ackPending)
+                return true;
+        return false;
+    };
+
+    if (!entry->descriptor.assigned() || (!passes && !feedsConstants()))
         return;
 
     DataPacketPtr domainPacket;
@@ -703,6 +964,9 @@ void WsStreaming::onRemoteSignalDataReceived(
     if (entry->domainEntry
         && entry->domainEntry->descriptor.assigned())
     {
+        // the packets of a linear-rule domain signal are made here, from this value signal's data: the offset is the domain
+        // value of its first sample and the sample count is its own; the packet is sent on the domain signal and kept as its
+        // last packet, unless that last packet already starts at the same domain value
         if (entry->domainEntry->descriptor.getRule().assigned()
             && entry->domainEntry->descriptor.getRule().getType() == DataRuleType::Linear
             && (
@@ -717,13 +981,20 @@ void WsStreaming::onRemoteSignalDataReceived(
 
             entry->domainEntry->lastPacket = domainPacket;
             onPacket(entry->domainEntry->ptr->id(), domainPacket);
+            sendConstantPackets(entry->domainEntry, domainPacket);
         }
 
+        // another value signal of the table has made the domain packet for the same domain value, or the domain signal has
+        // explicit rule and sends its own packets: the last one is shared
         else
         {
             domainPacket = entry->domainEntry->lastPacket;
         }
     }
+
+    // let through for the domain packets only: the signal itself is not read
+    if (!passes)
+        return;
 
     if (domainPacket.assigned())
         packet = DataPacketWithDomain(
@@ -744,6 +1015,63 @@ void WsStreaming::onRemoteSignalDataReceived(
     onPacket(entry->ptr->id(), packet);
 }
 
+void WsStreaming::sendConstantPackets(
+    const std::shared_ptr<WsStreamingRemoteSignalEntry>& domainEntry,
+    const DataPacketPtr& domainPacket)
+{
+    const Int start = domainPacket.getOffset().getIntValue();
+    const Int delta = domainEntry->descriptor.getRule().getParameters().get("delta");
+    const SizeT sampleCount = domainPacket.getSampleCount();
+    if (!delta || !sampleCount)
+        return;
+
+    const Int end = start + delta * static_cast<Int>(sampleCount);
+
+    for (const auto& [id, constant] : signals)
+    {
+        if (constant->domainEntry != domainEntry
+                || constant->constantValues.empty()
+                || !constant->isSubscribed
+                || constant->ackPending)
+            continue;
+
+        // a packet for samples the signal got already: another value signal of the table made it, behind the one before
+        if (constant->constantSentUntil && start < *constant->constantSentUntil)
+            continue;
+
+        // nothing is sent until the value that holds at the packet's first sample is known
+        auto change = constant->constantValues.upper_bound(start);
+        if (change == constant->constantValues.begin())
+            continue;
+
+        // the packet's data is the value at the first sample, then each change in the packet as its 32-bit sample position
+        // and its value
+        auto values = std::prev(change)->second;
+        const auto valueSize = values.size();
+        SizeT changeCount = 0;
+
+        for (; change != constant->constantValues.end() && change->first < end; ++change, ++changeCount)
+        {
+            const auto position = static_cast<std::uint32_t>((change->first - start) / delta);
+            const auto *positionBytes = reinterpret_cast<const std::uint8_t *>(&position);
+            values.insert(values.end(), positionBytes, positionBytes + sizeof(position));
+            values.insert(values.end(), change->second.begin(), change->second.end());
+        }
+
+        onPacket(id, DataPacketPtr(ConstantDataPacketWithDomain_Create(
+            domainPacket,
+            constant->descriptor,
+            sampleCount,
+            values.data(),
+            changeCount ? values.data() + valueSize : nullptr,
+            changeCount)));
+        constant->constantSentUntil = end;
+
+        // the value that holds at the end of the packet starts the next one
+        constant->constantValues.erase(constant->constantValues.begin(), std::prev(change));
+    }
+}
+
 void WsStreaming::onRemoteSignalUnsubscribed(std::weak_ptr<WsStreamingRemoteSignalEntry> weakEntry)
 {
     auto entry = weakEntry.lock();
@@ -752,28 +1080,55 @@ void WsStreaming::onRemoteSignalUnsubscribed(std::weak_ptr<WsStreamingRemoteSign
 
     LOG_I("Signal unsubscribed: {}", entry->ptr->id());
 
+    // a hidden status signal has no subscription of its own: it is acked below, with the signal it belongs to
+    if (entry->statusOf.lock() && !entry->advertised)
+        return;
+
     // the device has run the unsubscribe that a held subscribe waited for
     if (std::exchange(entry->subscribeHeld, false))
         entry->ptr->subscribe();
 
-    if (!entry->isSubscribed && entry->ackPending)
-    {
-        entry->ackPending = false;
-        triggerSubscribeAck(entry->ptr->id(), false);
-    }
+    const auto hiddenStatus = entry->statusEntry && !entry->statusEntry->advertised ? entry->statusEntry : nullptr;
+    for (const auto& acked : { entry, hiddenStatus })
+        if (acked && !acked->isSubscribed && acked->ackPending)
+        {
+            acked->ackPending = false;
+            triggerSubscribeAck(acked->ptr->id(), false);
+        }
 }
 
 void WsStreaming::onRemoteSignalUnavailable(wss::remote_signal_ptr signal)
 {
+    std::shared_ptr<WsStreamingRemoteSignalEntry> entry;
+
     if (auto signalIt = signals.find(signal->id()); signalIt != signals.end())
     {
-        bool wasPublished = signalIt->second->isPublished;
+        entry = signalIt->second;
         signals.erase(signalIt);
-        if (wasPublished)
+        if (entry->isPublished)
             removeFromAvailableSignals(signal->id());
     }
 
     onSignalUnavailable(signal);
+
+    if (!entry)
+        return;
+
+    // a status signal that goes away stops the subscription of its owner if it was the only one reading it
+    if (const auto owner = entry->statusOf.lock())
+    {
+        owner->statusEntry = nullptr;
+        if (entry->isSubscribed && !owner->isSubscribed && signals.count(owner->ptr->id()))
+            stopStream(owner);
+    }
+
+    // a hidden status signal goes away with its owner, as the device never advertised it; an advertised one stays
+    if (const auto status = entry->statusEntry)
+    {
+        status->statusOf.reset();
+        if (!status->advertised)
+            onRemoteSignalUnavailable(status->ptr);
+    }
 }
 
 END_NAMESPACE_OPENDAQ_WEBSOCKET_STREAMING

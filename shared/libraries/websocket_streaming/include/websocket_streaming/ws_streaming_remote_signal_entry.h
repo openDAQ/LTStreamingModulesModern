@@ -16,6 +16,12 @@
 
 #pragma once
 
+#include <cstdint>
+#include <map>
+#include <memory>
+#include <optional>
+#include <vector>
+
 #include <opendaq/opendaq.h>
 
 #include <boost/signals2/connection.hpp>
@@ -56,6 +62,32 @@ struct WsStreamingRemoteSignalEntry
      */
     DataPacketPtr lastPacket;
 
+    /**
+     * A constant-rule signal's values, by the domain value from which each holds. They are sent with the domain packets
+     * of the signal's table, and dropped once a later value holds at the start of such a packet.
+     */
+    std::map<std::int64_t, std::vector<std::uint8_t>> constantValues;
+
+    /**
+     * The domain value at which the last packet of a constant-rule signal ended. When several value signals share the
+     * table, a server can send the data of one signal ahead of the other's, and the late one makes domain packets that
+     * start before this; the constant-rule signal gets no packet for those.
+     */
+    std::optional<std::int64_t> constantSentUntil;
+
+    /**
+     * The status signal of this signal: a constant-rule signal whose data does not tell how many samples a value holds for,
+     * so its packets are made with this value signal's data. It is either named by this signal with the relation type "status"
+     * (T100, digiBOX: not advertised, streamed only with this signal), or the constant-rule signal of this signal's table
+     * (HBK 3070: advertised, streamed on its own subscription).
+     */
+    std::shared_ptr<WsStreamingRemoteSignalEntry> statusEntry;
+
+    /**
+     * Set on a status signal: the signal whose subscription on the device streams it.
+     */
+    std::weak_ptr<WsStreamingRemoteSignalEntry> statusOf;
+
     boost::signals2::scoped_connection onSubscribed;        /**< An RAII tracker for the connection to the signal object's `on_subscribed` event. */
     boost::signals2::scoped_connection onMetadataChanged;   /**< An RAII tracker for the connection to the signal object's `on_metadata_changed` event. */
     boost::signals2::scoped_connection onDataReceived;      /**< An RAII tracker for the connection to the signal object's `on_data_received` event. */
@@ -67,6 +99,9 @@ struct WsStreamingRemoteSignalEntry
     bool subscribeHeld = false; /**< The subscribe is not sent yet: the unsubscribe ack before it, or openDAQ's next request, sends it. */
     bool fetching = false;      /**< The subscription that fetches the signal's metadata is open. */
     bool isDomain = false;      /**< Another signal uses this one as its domain signal. */
+    bool advertised = false;    /**< The device lists the signal as available, so it has a subscription of its own. */
+    bool streamAckPending = false; /**< A subscribe of the signal was sent to the device, and the device has not acked it yet. */
+    bool streamStarted = false; /**< startStream() started the signal's subscription on the device, and stopStream() has not stopped it. */
 };
 
 END_NAMESPACE_OPENDAQ_WEBSOCKET_STREAMING

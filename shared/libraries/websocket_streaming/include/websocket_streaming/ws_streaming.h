@@ -220,6 +220,11 @@ class WsStreaming : public Streaming
             const void *data,
             std::size_t size);
 
+        /*! @brief Sends a packet for each constant-rule signal of a table that is read, with a new domain packet of the table. */
+        void sendConstantPackets(
+            const std::shared_ptr<WsStreamingRemoteSignalEntry>& domainEntry,
+            const DataPacketPtr& domainPacket);
+
         void onRemoteSignalUnsubscribed(std::weak_ptr<WsStreamingRemoteSignalEntry> weakEntry);
 
         void onRemoteSignalUnavailable(wss::remote_signal_ptr signal);
@@ -227,6 +232,18 @@ class WsStreaming : public Streaming
         /*! @brief Finds a signal's domain entry by table ID or via a "domain" or "time" entry in "relatedSignals", discovering hidden domain signals on demand. */
         std::shared_ptr<WsStreamingRemoteSignalEntry> resolveDomainEntry(
             const std::shared_ptr<WsStreamingRemoteSignalEntry>& entry);
+
+        /*! @brief Finds the hidden status signal that a signal names with the relation type "status", and publishes it. */
+        void resolveStatusEntry(const std::shared_ptr<WsStreamingRemoteSignalEntry>& entry);
+
+        /*! @brief Makes a constant-rule signal the status of the explicit-rule signal of its table, unless a signal already names its status. */
+        void pairTableStatus(const std::shared_ptr<WsStreamingRemoteSignalEntry>& entry);
+
+        /*! @brief Sends a subscribe of the signal to the device, unless its subscription is started already; while the device still runs an unsubscribe of it, the subscribe waits for its ack. */
+        void startStream(const std::shared_ptr<WsStreamingRemoteSignalEntry>& entry);
+
+        /*! @brief Sends an unsubscribe of the signal to the device, after a subscribe that is waiting, if startStream() started its subscription. */
+        void stopStream(const std::shared_ptr<WsStreamingRemoteSignalEntry>& entry);
 
         /*! @brief Registers a signal with openDAQ, links the published signals that use it as their domain and ends its initial-fetch subscription. */
         void publishSignalEntry(const std::shared_ptr<WsStreamingRemoteSignalEntry>& entry);
