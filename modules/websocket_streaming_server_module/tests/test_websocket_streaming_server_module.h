@@ -38,10 +38,10 @@ public:
     static PropertyObjectPtr CreateWsOnlyConfig(const ModulePtr& module, Int wsPort)
     {
         auto config = module.getAvailableServerTypes().get("OpenDAQLTStreaming").createDefaultConfig();
-        config.setPropertyValue(PROPERTY_ENABLE_WS_STREAMING_PORT_SERVER, True);
+        config.setPropertyValue(PROPERTY_ENABLE_PLAIN_TRANSPORT_SERVER, True);
         config.setPropertyValue(PROPERTY_ENABLE_WS_CONTROL_PORT_SERVER, False);
 #if DAQMODULES_LT_STREAMING_ENABLE_TLS
-        config.setPropertyValue(PROPERTY_ENABLE_WSS_STREAMING_PORT_SERVER, False);
+        config.setPropertyValue(PROPERTY_ENABLE_TLS_TRANSPORT_SERVER, False);
 #endif
         config.setPropertyValue(PROPERTY_WS_STREAMING_PORT_SERVER, wsPort);
         return config;

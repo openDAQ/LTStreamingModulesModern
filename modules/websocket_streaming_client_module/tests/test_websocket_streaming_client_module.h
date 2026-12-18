@@ -38,17 +38,7 @@ protected:
 
     static StringPtr createUrlConnectionString(const StringPtr& host, const IntegerPtr& port, const StringPtr& path)
     {
-        return WebsocketStreamingClientModule::createUrlConnectionString(false, host, port, path);
-    }
-
-    static StringPtr createUrlConnectionString(bool secureType, const StringPtr& host, const IntegerPtr& port, const StringPtr& path)
-    {
-        return WebsocketStreamingClientModule::createUrlConnectionString(secureType, host, port, path);
-    }
-
-    static bool isSecureConnection(const std::string& connectionString)
-    {
-        return WebsocketStreamingClientModule::isSecureConnection(connectionString);
+        return WebsocketStreamingClientModule::createUrlConnectionString(host, port, path);
     }
 
     static bool acceptsConnectionParameters(const ModulePtr& module, const StringPtr& connectionString, const PropertyObjectPtr& config)
@@ -96,7 +86,8 @@ protected:
     }
 
     static ServerCapabilityConfigPtr makeSourceCapability(const std::string& address = "192.168.1.10",
-                                                          const std::string& prefix = "daq.opcua")
+                                                          const std::string& prefix = "daq.opcua",
+                                                          int port = 4840)
     {
         auto source = ServerCapability("OpenDAQOPCUA", "OpenDAQOPCUA", ProtocolType::Configuration);
         source.setConnectionType("TCP/IP");
@@ -106,7 +97,7 @@ protected:
                                   .setAddress(String(address))
                                   .setReachabilityStatus(AddressReachabilityStatus::Reachable)
                                   .setType("IPv4")
-                                  .setConnectionString(String(prefix + "://" + address + ":4840"))
+                                  .setConnectionString(String(prefix + "://" + address + ":" + std::to_string(port)))
                                   .build());
         return source;
     }
