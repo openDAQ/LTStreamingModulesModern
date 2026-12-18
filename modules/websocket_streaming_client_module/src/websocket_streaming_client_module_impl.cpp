@@ -26,9 +26,13 @@
 #include <opendaq/streaming_type_factory.h>
 #include <opendaq/device_type_factory.h>
 #include <opendaq/address_info_factory.h>
+#ifndef DAQMODULES_LT_STREAMING_SDK_3_40
 #include <opendaq/connection_string_utils.h>
+#endif
 
+#ifndef DAQMODULES_LT_STREAMING_SDK_3_40
 #include <websocket_streaming/lt_transport_options.h>
+#endif
 #include <websocket_streaming/ws_streaming.h>
 #include <websocket_streaming/ws_streaming_device.h>
 
@@ -43,6 +47,8 @@ static const std::regex RegexIpv4Hostname(R"(^(.+://)?([^:/\s]+)(?::(\d+))?(/.*)
 
 using namespace discovery;
 using namespace websocket_streaming;
+
+#ifndef DAQMODULES_LT_STREAMING_SDK_3_40
 
 namespace
 {
@@ -102,6 +108,8 @@ MdnsDiscoveredDevice CommonService(const MdnsDiscoveredServiceGroup& group, cons
 
 }
 
+#endif
+
 WebsocketStreamingClientModule::WebsocketStreamingClientModule(ContextPtr context)
     : Module(
         "OpenDAQWebsocketClientModule",
@@ -127,11 +135,24 @@ WebsocketStreamingClientModule::WebsocketStreamingClientModule(ContextPtr contex
 ListPtr<IDeviceInfo> WebsocketStreamingClientModule::onGetAvailableDevices()
 {
     auto availableDevices = List<IDeviceInfo>();
+#ifdef DAQMODULES_LT_STREAMING_SDK_3_40
+    for (const auto& device : discoveryClient.discoverMdnsDevices())
+    {
+        if (!isSupportedServiceName(device.serviceName))
+        {
+            LOG_D("Ignoring discovered service \"{}\": not supported by this module", device.serviceName)
+            continue;
+        }
+
+        availableDevices.pushBack(populateDiscoveredDevice(device));
+    }
+#else
     for (const auto& group : discoveryClient.discoverMdnsServiceGroups())
     {
         if (const auto info = populateDiscoveredDevice(group); info.assigned())
             availableDevices.pushBack(info);
     }
+#endif
     return availableDevices;
 }
 
@@ -200,11 +221,15 @@ DevicePtr WebsocketStreamingClientModule::onCreateDevice(const StringPtr& connec
     connectionInfo.setPrefix(wsStreamingType.getConnectionStringPrefix());
     connectionInfo.setConnectionString(formedConnectionStr);
 
+#ifdef DAQMODULES_LT_STREAMING_SDK_3_40
+    connectionInfo.setPort(params.port);
+#else
     // Only the option the connection uses, at the port it is connected to; the device has filled in a missing one
     const StringPtr optionId = deviceConfig.getPropertyValue(TransportOptionConfigProperty);
     auto connectedOptions = Dict<IString, ITransportOption>();
     connectedOptions.set(optionId, LtTransportOption(optionId, params.port));
     connectionInfo.setAvailableTransportOptions(connectedOptions);
+#endif
 
     return device;
 }
@@ -269,6 +294,7 @@ Bool WebsocketStreamingClientModule::onCompleteServerCapability(const ServerCapa
         return false;
     }
 
+#ifndef DAQMODULES_LT_STREAMING_SDK_3_40
     const DictPtr<IString, ITransportOption> announced = target.getAvailableTransportOptions();
     if (announced.assigned() && announced.getCount() > 0)
     {
@@ -282,6 +308,7 @@ Bool WebsocketStreamingClientModule::onCompleteServerCapability(const ServerCapa
         if (supported.getKeyList() != announced.getKeyList())
             target.setAvailableTransportOptions(supported);
     }
+#endif
 
     // The port of the first option when the capability lists options, its own port otherwise
     auto port = target.getPort();
@@ -300,14 +327,22 @@ Bool WebsocketStreamingClientModule::onCompleteServerCapability(const ServerCapa
         if (auto it = std::find(targetAddress.begin(), targetAddress.end(), address); it != targetAddress.end())
             continue;
 
-        // The connection string of the capability names the port of its default option. The string of the
-        // connection is taken over only if it names that port too: the connection may use another option.
         const StringPtr sourceConnectionString = addrInfo.getConnectionString();
         StringPtr connectionString;
+#ifdef DAQMODULES_LT_STREAMING_SDK_3_40
+        if (source.getPrefix() == target.getPrefix())
+#else
+        // The connection string of the capability names the port of its default option. The string of the
+        // connection is taken over only if it names that port too: the connection may use another option.
         if (source.getPrefix() == target.getPrefix() && GetConnectionStringPort(sourceConnectionString) == std::optional<Int>(port))
+#endif
+        {
             connectionString = sourceConnectionString;
+        }
         else
+        {
             connectionString = createUrlConnectionString(address, port, path);
+        }
         const auto targetAddrInfo = AddressInfoBuilder()
                                         .setAddress(address)
                                         .setReachabilityStatus(addrInfo.getReachabilityStatus())
@@ -340,6 +375,8 @@ StringPtr WebsocketStreamingClientModule::formConnectionString(const StringPtr& 
     if (outParams == nullptr)
         outParams = &localParams;
 
+    bool writePort = true;
+
     bool parsed = std::regex_search(urlString, match, RegexIpv6Hostname);
     if (!parsed)
     {
@@ -354,9 +391,28 @@ StringPtr WebsocketStreamingClientModule::formConnectionString(const StringPtr& 
         if (match[4].matched)
             outParams->path = match[4];
 
+#ifdef DAQMODULES_LT_STREAMING_SDK_3_40
+        // The 3.40 core leaves the port in the string and does not put it into the config's Port. The string keeps
+        // its form from before: without TLS the scheme is ws://, a default port can be left out.
+        if (match[3].matched)
+            outParams->port = std::stoi(match[3]);
+
+        bool portFromConfig = false;
+        bool portFromConfigIsDefault = false;
+        if (outParams->port == 0 && config.assigned())
+        {
+            if ((portFromConfig = config.hasProperty(PROPERTY_WS_STREAMING_PORT_CLIENT)))
+            {
+                outParams->port = config.getPropertyValue(PROPERTY_WS_STREAMING_PORT_CLIENT);
+                portFromConfigIsDefault = outParams->port == DEFAULT_WS_STREAMING_PORT;
+            }
+        }
+        writePort = match[3].matched || (portFromConfig && !portFromConfigIsDefault);
+#else
         // The port of the string is not the one to connect at: the openDAQ core puts that into the config's Port
         if (config.assigned() && config.hasProperty(PROPERTY_WS_STREAMING_PORT_CLIENT))
             outParams->port = config.getPropertyValue(PROPERTY_WS_STREAMING_PORT_CLIENT);
+#endif
     }
     else
     {
@@ -365,8 +421,9 @@ StringPtr WebsocketStreamingClientModule::formConnectionString(const StringPtr& 
     if (outParams->port == 0)
         outParams->port = DEFAULT_WS_STREAMING_PORT;
 
-    // Always written, as ws-streaming would otherwise take its default port for the scheme
-    std::string output = outParams->prefix + outParams->host + ":" + std::to_string(outParams->port);
+    std::string output = outParams->prefix + outParams->host;
+    if (writePort)
+        output += ":" + std::to_string(outParams->port);
     if (match[4].matched)
         output += outParams->path;
     return output;
@@ -379,6 +436,17 @@ StringPtr WebsocketStreamingClientModule::formNewStyleConnectionString(const Str
     return wsConnectionString;
 }
 
+#ifdef DAQMODULES_LT_STREAMING_SDK_3_40
+DeviceInfoPtr WebsocketStreamingClientModule::populateDiscoveredDevice(const MdnsDiscoveredDevice& discoveredDevice)
+{
+    if (!isSupportedServiceName(discoveredDevice.serviceName))
+    {
+        DAQ_THROW_EXCEPTION(InvalidParameterException,
+                            "Discovered device service name \"{}\" is not supported by the WebsocketStreamingClientModule.",
+                            discoveredDevice.serviceName);
+    }
+
+#else
 DeviceInfoPtr WebsocketStreamingClientModule::populateDiscoveredDevice(const MdnsDiscoveredServiceGroup& group)
 {
     const auto transportOptions = DiscoveredTransportOptions(group.services);
@@ -386,6 +454,7 @@ DeviceInfoPtr WebsocketStreamingClientModule::populateDiscoveredDevice(const Mdn
         return nullptr;
 
     const auto discoveredDevice = CommonService(group, *FindTransportService(group.services, transportOptions.getKeyList()[0]));
+#endif
     const StreamingTypePtr streamingType = WsStreaming::createType();
     const DeviceTypePtr deviceType = WsStreamingDevice::createNewType();
 
@@ -415,7 +484,12 @@ DeviceInfoPtr WebsocketStreamingClientModule::populateDiscoveredDevice(const Mdn
     cap.setConnectionType("TCP/IP");
     cap.setPrefix(streamingType.getConnectionStringPrefix());
     cap.setProtocolVersion(discoveredDevice.getPropertyOrDefault("protocolVersion", ""));
+#ifdef DAQMODULES_LT_STREAMING_SDK_3_40
+    if (discoveredDevice.servicePort > 0)
+        cap.setPort(discoveredDevice.servicePort);
+#else
     cap.setAvailableTransportOptions(transportOptions);
+#endif
 
     return populateDiscoveredDeviceInfo(
         DiscoveryClient::populateDiscoveredInfoProperties,
@@ -426,10 +500,14 @@ DeviceInfoPtr WebsocketStreamingClientModule::populateDiscoveredDevice(const Mdn
 
 bool WebsocketStreamingClientModule::isSupportedServiceName(const std::string& serviceName)
 {
+#ifdef DAQMODULES_LT_STREAMING_SDK_3_40
+    return serviceName == CONST_LT_SERVICE_NAME || serviceName == CONST_WS_SERVICE_NAME;
+#else
     if (serviceName == CONST_LT_WSS_SERVICE_NAME)
         return DefaultLtTransportOptions().hasKey(CONST_LT_TRANSPORT_WSS);
 
     return serviceName == CONST_LT_WS_SERVICE_NAME || serviceName == CONST_LT_SERVICE_NAME || serviceName == CONST_WS_SERVICE_NAME;
+#endif
 }
 
 END_NAMESPACE_OPENDAQ_WEBSOCKET_STREAMING_CLIENT_MODULE

@@ -376,6 +376,8 @@ TEST_F(WsStreamingServerModuleTest, GetAvailableComponentTypes)
     ASSERT_EQ(serverTypes.get("OpenDAQLTStreaming").getId(), "OpenDAQLTStreaming");
 }
 
+#ifndef DAQMODULES_LT_STREAMING_SDK_3_40
+
 TEST_F(WsStreamingServerModuleTest, ServerTypeListsTransportOptions)
 {
     const auto module = CreateModule();
@@ -418,6 +420,8 @@ TEST_F(WsStreamingServerModuleTest, CreatedServerHasTheTypeOfTheModule)
 
     server.stop();
 }
+
+#endif
 
 TEST_F(WsStreamingServerModuleTest, ServerConfig)
 {
@@ -518,10 +522,12 @@ TEST_F(WsStreamingServerModuleTest, AddCapabilityWsOnly)
     ASSERT_EQ(cap.getPort(), 7650);
     ASSERT_EQ(cap.getConnectionType(), "TCP/IP");
 
+#ifndef DAQMODULES_LT_STREAMING_SDK_3_40
     const auto options = cap.getAvailableTransportOptions();
     ASSERT_EQ(options.getCount(), 1u);
     ASSERT_TRUE(options.hasKey(CONST_LT_TRANSPORT_WS));
     ASSERT_EQ(TransportOptionPtr(options.get(CONST_LT_TRANSPORT_WS)).getPort(), 7650);
+#endif
 
     server.stop();
 }

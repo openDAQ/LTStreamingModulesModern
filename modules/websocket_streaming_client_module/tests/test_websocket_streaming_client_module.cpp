@@ -149,6 +149,21 @@ TEST_F(WebsocketStreamingClientModuleTest, CreateFunctionBlockIdEmpty)
     ASSERT_THROW(module.createFunctionBlock("", nullptr, "fb"), NotFoundException);
 }
 
+#ifdef DAQMODULES_LT_STREAMING_SDK_3_40
+
+TEST_F(WebsocketStreamingClientModuleTest, FormConnectionStringKeepsPortAndPath)
+{
+    ConnectionParameters params;
+    const auto result = formConnectionString("daq.lt://host:1234/foo", nullptr, &params);
+
+    ASSERT_EQ(result, "daq.lt://host:1234/foo");
+    ASSERT_EQ(params.host, "host");
+    ASSERT_EQ(params.port, 1234);
+    ASSERT_EQ(params.path, "/foo");
+}
+
+#else
+
 TEST_F(WebsocketStreamingClientModuleTest, FormConnectionStringTakesPortFromConfigNotString)
 {
     auto config = PropertyObject();
@@ -163,6 +178,8 @@ TEST_F(WebsocketStreamingClientModuleTest, FormConnectionStringTakesPortFromConf
     ASSERT_EQ(params.path, "/foo");
 }
 
+#endif
+
 TEST_F(WebsocketStreamingClientModuleTest, FormConnectionStringDefaultsPath)
 {
     ConnectionParameters params;
@@ -170,6 +187,54 @@ TEST_F(WebsocketStreamingClientModuleTest, FormConnectionStringDefaultsPath)
 
     ASSERT_EQ(params.path, "");
 }
+
+#ifdef DAQMODULES_LT_STREAMING_SDK_3_40
+
+TEST_F(WebsocketStreamingClientModuleTest, FormConnectionStringNoPortNoConfig0)
+{
+    const auto result = formConnectionString("daq.lt://host", nullptr);
+    const auto expected = std::string("daq.lt://host");
+    ASSERT_EQ(result, expected);
+}
+
+TEST_F(WebsocketStreamingClientModuleTest, FormConnectionStringTakesPortFromConfig)
+{
+    auto config = PropertyObject();
+    config.addProperty(IntProperty(PROPERTY_WS_STREAMING_PORT_CLIENT, 7414));
+
+    ConnectionParameters params;
+    formConnectionString("daq.lt://host", config, &params);
+    ASSERT_EQ(params.port, 7414);
+}
+
+TEST_F(WebsocketStreamingClientModuleTest, FormConnectionStringNormalizesOldStylePrefixes)
+{
+    ASSERT_EQ(formConnectionString("daq.ws://host:1234/", nullptr), "daq.lt://host:1234/");
+}
+
+TEST_F(WebsocketStreamingClientModuleTest, FormConnectionStringParsesIpv6)
+{
+    ConnectionParameters params;
+    const auto result = formConnectionString("daq.lt://[::1]:1234/", nullptr, &params);
+
+    ASSERT_EQ(result, "daq.lt://[::1]:1234/");
+    ASSERT_EQ(params.host, "[::1]");
+    ASSERT_EQ(params.port, 1234);
+}
+
+TEST_F(WebsocketStreamingClientModuleTest, FormConnectionStringIpv6TakesPortFromConfig)
+{
+    auto config = PropertyObject();
+    config.addProperty(IntProperty(PROPERTY_WS_STREAMING_PORT_CLIENT, 7414));
+
+    ConnectionParameters params;
+    formConnectionString("daq.lt://[::1]/", config, &params);
+
+    ASSERT_EQ(params.host, "[::1]");
+    ASSERT_EQ(params.port, 7414);
+}
+
+#else
 
 TEST_F(WebsocketStreamingClientModuleTest, FormConnectionStringWritesDefaultPortWithoutConfig)
 {
@@ -195,6 +260,8 @@ TEST_F(WebsocketStreamingClientModuleTest, FormConnectionStringParsesIpv6)
     ASSERT_EQ(params.port, 7500);
 }
 
+#endif
+
 TEST_F(WebsocketStreamingClientModuleTest, FormConnectionStringParsesIpv6WithZoneId)
 {
     ConnectionParameters params;
@@ -209,6 +276,9 @@ TEST_F(WebsocketStreamingClientModuleTest, FormConnectionStringParsesPrefixless)
 
     ASSERT_EQ(params.prefix, "");
     ASSERT_EQ(params.host, "host");
+#ifdef DAQMODULES_LT_STREAMING_SDK_3_40
+    ASSERT_EQ(params.port, 1234);
+#endif
 }
 
 TEST_F(WebsocketStreamingClientModuleTest, FormConnectionStringThrowsOnUnparsable)
@@ -261,6 +331,9 @@ TEST_F(WebsocketStreamingClientModuleTest, DefaultStreamingConfig)
     auto config = type.createDefaultConfig();
     ASSERT_TRUE(config.assigned());
 
+#ifdef DAQMODULES_LT_STREAMING_SDK_3_40
+    ASSERT_EQ(config.getAllProperties().getCount(), 1u);
+#else
     ASSERT_EQ(config.getAllProperties().getCount(), 2u);
 
     const auto option = config.getProperty(TransportOptionConfigProperty);
@@ -272,6 +345,7 @@ TEST_F(WebsocketStreamingClientModuleTest, DefaultStreamingConfig)
     ASSERT_EQ(selectable.getCount(), optionIds.getCount());
     for (SizeT i = 0; i < optionIds.getCount(); ++i)
         ASSERT_EQ(selectable[i], optionIds[i]);
+#endif
 
     const auto port = config.getProperty(PROPERTY_WS_STREAMING_PORT_CLIENT);
     ASSERT_EQ(port.getValueType(), CoreType::ctInt);
@@ -279,6 +353,8 @@ TEST_F(WebsocketStreamingClientModuleTest, DefaultStreamingConfig)
     ASSERT_EQ(port.getMinValue(), 1);
     ASSERT_EQ(port.getMaxValue(), 65535);
 }
+
+#ifndef DAQMODULES_LT_STREAMING_SDK_3_40
 
 TEST_F(WebsocketStreamingClientModuleTest, TypesListTransportOptions)
 {
@@ -411,6 +487,38 @@ TEST_F(WebsocketStreamingClientModuleTest, PopulateDiscoveredDeviceWithoutServic
     ASSERT_FALSE(populateDiscoveredDevice(DiscoveredServices{}).assigned());
 }
 
+#else
+
+TEST_F(WebsocketStreamingClientModuleTest, PopulateDiscoveredDeviceLtService)
+{
+    const auto info = populateDiscoveredDevice(makeDiscoveredDevice(CONST_LT_SERVICE_NAME, 7425));
+    const auto cap = firstCapability(info);
+
+    ASSERT_EQ(cap.getProtocolId(), CONST_LT_STREAMING_ID);
+    ASSERT_EQ(cap.getProtocolName(), CONST_LT_STREAMING_ID);
+    ASSERT_EQ(cap.getPrefix(), CONST_LT_STREAMING_PREFIX);
+    ASSERT_EQ(cap.getProtocolType(), ProtocolType::Streaming);
+    ASSERT_EQ(cap.getConnectionType(), "TCP/IP");
+    ASSERT_EQ(cap.getPort(), 7425);
+    ASSERT_EQ(info.getDeviceType().getId(), CONST_LT_STREAMING_ID);
+}
+
+TEST_F(WebsocketStreamingClientModuleTest, PopulateDiscoveredDeviceLegacyWsService)
+{
+    const auto info = populateDiscoveredDevice(makeDiscoveredDevice(CONST_WS_SERVICE_NAME, 7425));
+    const auto cap = firstCapability(info);
+
+    ASSERT_EQ(cap.getProtocolId(), CONST_LT_STREAMING_ID);
+    ASSERT_EQ(cap.getProtocolName(), CONST_LT_STREAMING_ID);
+    ASSERT_EQ(cap.getPrefix(), CONST_LT_STREAMING_PREFIX);
+    ASSERT_EQ(cap.getProtocolType(), ProtocolType::Streaming);
+    ASSERT_EQ(cap.getConnectionType(), "TCP/IP");
+    ASSERT_EQ(cap.getPort(), 7425);
+    ASSERT_EQ(info.getDeviceType().getId(), CONST_LT_STREAMING_ID);
+}
+
+#endif
+
 TEST_F(WebsocketStreamingClientModuleTest, CompleteServerCapabilityDefaultPort)
 {
     auto module = CreateModule();
@@ -435,6 +543,8 @@ TEST_F(WebsocketStreamingClientModuleTest, CompleteServerCapabilityBuildsString)
     ASSERT_EQ(target.getAddresses().getCount(), 1u);
     ASSERT_EQ(target.getAddresses()[0], "192.168.1.10");
 }
+
+#ifndef DAQMODULES_LT_STREAMING_SDK_3_40
 
 TEST_F(WebsocketStreamingClientModuleTest, CompleteServerCapabilityDropsUnknownOptions)
 {
@@ -526,6 +636,15 @@ TEST_F(WebsocketStreamingClientModuleTest, PopulateDiscoveredDeviceUnknownServic
 {
     ASSERT_FALSE(populateDiscoveredDevice(makeDiscoveredDevice("_streaming-xx._tcp.local.")).assigned());
 }
+
+#else
+
+TEST_F(WebsocketStreamingClientModuleTest, PopulateDiscoveredDeviceUnknownServiceThrows)
+{
+    ASSERT_THROW(populateDiscoveredDevice(makeDiscoveredDevice("_streaming-xx._tcp.local.")), InvalidParameterException);
+}
+
+#endif
 
 TEST_F(WebsocketStreamingClientModuleTest, PopulateDiscoveredDeviceConnectionStrings)
 {

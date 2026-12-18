@@ -67,7 +67,11 @@ class WsStreamingServer : public Server
 
     protected:
 
+#ifdef DAQMODULES_LT_STREAMING_SDK_3_40
+        PropertyObjectPtr getDiscoveryConfig() override;
+#else
         ListPtr<IPropertyObject> getDiscoveryConfigs() override;
+#endif
         PropertyObjectPtr createDiscoveryConfig(const char* serviceName, Int port) const;
 
         void onStopServer() override;
