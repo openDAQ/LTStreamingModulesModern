@@ -47,18 +47,57 @@ using namespace websocket_streaming;
 namespace
 {
 
-// The announced options this build of the client can connect over, in the order of the server
+// The announced options this build of the client can connect over, in the order of its types
 DictPtr<IString, ITransportOption> SupportedTransportOptions(const DictPtr<IString, ITransportOption>& announced)
 {
-    const auto known = DefaultLtTransportOptions();
     auto supported = Dict<IString, ITransportOption>();
-    for (const auto& [id, option] : announced)
+    for (const auto& [id, _] : DefaultLtTransportOptions())
     {
-        if (known.hasKey(id))
-            supported.set(id, option);
+        if (announced.hasKey(id))
+            supported.set(id, announced.get(id));
     }
 
     return supported;
+}
+
+// The service of a device that announces the transport; the legacy services are the ws channel of a server without an lt-ws one
+const MdnsDiscoveredDevice* FindTransportService(const std::vector<MdnsDiscoveredDevice>& services, const StringPtr& transportId)
+{
+    const auto serviceNames = transportId == CONST_LT_TRANSPORT_WSS
+                                  ? std::vector<std::string>{CONST_LT_WSS_SERVICE_NAME}
+                                  : std::vector<std::string>{CONST_LT_WS_SERVICE_NAME, CONST_LT_SERVICE_NAME, CONST_WS_SERVICE_NAME};
+    for (const auto& serviceName : serviceNames)
+    {
+        const auto service = std::find_if(services.begin(),
+                                          services.end(),
+                                          [&serviceName](const MdnsDiscoveredDevice& s) { return s.serviceName == serviceName; });
+        if (service != services.end())
+            return &*service;
+    }
+
+    return nullptr;
+}
+
+// The announced options this build of the client knows, in the order of its types
+DictPtr<IString, ITransportOption> DiscoveredTransportOptions(const std::vector<MdnsDiscoveredDevice>& services)
+{
+    auto options = Dict<IString, ITransportOption>();
+    for (const auto& [id, _] : DefaultLtTransportOptions())
+    {
+        if (const auto service = FindTransportService(services, id))
+            options.set(id, LtTransportOption(id, service->servicePort));
+    }
+
+    return options;
+}
+
+// The service of the default transport with the properties of all services; on a conflict the default service has its way
+MdnsDiscoveredDevice CommonService(const MdnsDiscoveredServiceGroup& group, const MdnsDiscoveredDevice& defaultService)
+{
+    auto common = defaultService;
+    for (const auto& service : group.services)
+        common.properties.insert(service.properties.begin(), service.properties.end());
+    return common;
 }
 
 }
@@ -75,22 +114,23 @@ WebsocketStreamingClientModule::WebsocketStreamingClientModule(ContextPtr contex
     , deviceIndex(0)
     , discoveryClient({CONST_SERVICE_CAPABILITY})
 {
-    discoveryClient.initMdnsClient(List<IString>(CONST_LT_SERVICE_NAME, CONST_WS_SERVICE_NAME));
+    auto serviceNames = List<IString>();
+    for (const auto& serviceName : {CONST_LT_WS_SERVICE_NAME, CONST_LT_WSS_SERVICE_NAME, CONST_LT_SERVICE_NAME, CONST_WS_SERVICE_NAME})
+    {
+        if (isSupportedServiceName(serviceName))
+            serviceNames.pushBack(serviceName);
+    }
+    discoveryClient.initMdnsClient(serviceNames);
     loggerComponent = this->context.getLogger().getOrAddComponent("StreamingLTClient");
 }
 
 ListPtr<IDeviceInfo> WebsocketStreamingClientModule::onGetAvailableDevices()
 {
     auto availableDevices = List<IDeviceInfo>();
-    for (const auto& device : discoveryClient.discoverMdnsDevices())
+    for (const auto& group : discoveryClient.discoverMdnsServiceGroups())
     {
-        if (!isSupportedServiceName(device.serviceName))
-        {
-            LOG_D("Ignoring discovered service \"{}\": not supported by this module", device.serviceName)
-            continue;
-        }
-
-        availableDevices.pushBack(populateDiscoveredDevice(device));
+        if (const auto info = populateDiscoveredDevice(group); info.assigned())
+            availableDevices.pushBack(info);
     }
     return availableDevices;
 }
@@ -239,7 +279,7 @@ Bool WebsocketStreamingClientModule::onCompleteServerCapability(const ServerCapa
             return true;
         }
 
-        if (supported.getCount() != announced.getCount())
+        if (supported.getKeyList() != announced.getKeyList())
             target.setAvailableTransportOptions(supported);
     }
 
@@ -339,15 +379,13 @@ StringPtr WebsocketStreamingClientModule::formNewStyleConnectionString(const Str
     return wsConnectionString;
 }
 
-DeviceInfoPtr WebsocketStreamingClientModule::populateDiscoveredDevice(const MdnsDiscoveredDevice& discoveredDevice)
+DeviceInfoPtr WebsocketStreamingClientModule::populateDiscoveredDevice(const MdnsDiscoveredServiceGroup& group)
 {
-    if (!isSupportedServiceName(discoveredDevice.serviceName))
-    {
-        DAQ_THROW_EXCEPTION(InvalidParameterException,
-                            "Discovered device service name \"{}\" is not supported by the WebsocketStreamingClientModule.",
-                            discoveredDevice.serviceName);
-    }
+    const auto transportOptions = DiscoveredTransportOptions(group.services);
+    if (transportOptions.getCount() == 0)
+        return nullptr;
 
+    const auto discoveredDevice = CommonService(group, *FindTransportService(group.services, transportOptions.getKeyList()[0]));
     const StreamingTypePtr streamingType = WsStreaming::createType();
     const DeviceTypePtr deviceType = WsStreamingDevice::createNewType();
 
@@ -377,8 +415,7 @@ DeviceInfoPtr WebsocketStreamingClientModule::populateDiscoveredDevice(const Mdn
     cap.setConnectionType("TCP/IP");
     cap.setPrefix(streamingType.getConnectionStringPrefix());
     cap.setProtocolVersion(discoveredDevice.getPropertyOrDefault("protocolVersion", ""));
-    if (discoveredDevice.servicePort > 0)
-        cap.setPort(discoveredDevice.servicePort);
+    cap.setAvailableTransportOptions(transportOptions);
 
     return populateDiscoveredDeviceInfo(
         DiscoveryClient::populateDiscoveredInfoProperties,
@@ -389,7 +426,10 @@ DeviceInfoPtr WebsocketStreamingClientModule::populateDiscoveredDevice(const Mdn
 
 bool WebsocketStreamingClientModule::isSupportedServiceName(const std::string& serviceName)
 {
-    return serviceName == CONST_LT_SERVICE_NAME || serviceName == CONST_WS_SERVICE_NAME;
+    if (serviceName == CONST_LT_WSS_SERVICE_NAME)
+        return DefaultLtTransportOptions().hasKey(CONST_LT_TRANSPORT_WSS);
+
+    return serviceName == CONST_LT_WS_SERVICE_NAME || serviceName == CONST_LT_SERVICE_NAME || serviceName == CONST_WS_SERVICE_NAME;
 }
 
 END_NAMESPACE_OPENDAQ_WEBSOCKET_STREAMING_CLIENT_MODULE

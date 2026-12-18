@@ -1,4 +1,5 @@
 #include "test_websocket_streaming_client_module.h"
+#include <set>
 
 TEST_F(WebsocketStreamingClientModuleTest, CreateModule)
 {
@@ -314,32 +315,100 @@ TEST_F(WebsocketStreamingClientModuleTest, UnknownTransportOptionIsRejected)
                      "The LT client has no transport option \"unknown\"");
 }
 
-TEST_F(WebsocketStreamingClientModuleTest, PopulateDiscoveredDeviceLtService)
+TEST_F(WebsocketStreamingClientModuleTest, PopulateDiscoveredDeviceWsServices)
 {
-    const auto info = populateDiscoveredDevice(makeDiscoveredDevice(CONST_LT_SERVICE_NAME, 7425));
-    const auto cap = firstCapability(info);
+    for (const auto& serviceName : {CONST_LT_WS_SERVICE_NAME, CONST_LT_SERVICE_NAME, CONST_WS_SERVICE_NAME})
+    {
+        const auto info = populateDiscoveredDevice(makeDiscoveredDevice(serviceName, 7425));
+        const auto cap = firstCapability(info);
 
-    ASSERT_EQ(cap.getProtocolId(), CONST_LT_STREAMING_ID);
-    ASSERT_EQ(cap.getProtocolName(), CONST_LT_STREAMING_ID);
-    ASSERT_EQ(cap.getPrefix(), CONST_LT_STREAMING_PREFIX);
-    ASSERT_EQ(cap.getProtocolType(), ProtocolType::Streaming);
-    ASSERT_EQ(cap.getConnectionType(), "TCP/IP");
-    ASSERT_EQ(cap.getPort(), 7425);
-    ASSERT_EQ(info.getDeviceType().getId(), CONST_LT_STREAMING_ID);
+        ASSERT_EQ(cap.getProtocolId(), CONST_LT_STREAMING_ID) << serviceName;
+        ASSERT_EQ(cap.getProtocolName(), CONST_LT_STREAMING_ID) << serviceName;
+        ASSERT_EQ(cap.getPrefix(), CONST_LT_STREAMING_PREFIX) << serviceName;
+        ASSERT_EQ(cap.getProtocolType(), ProtocolType::Streaming) << serviceName;
+        ASSERT_EQ(cap.getConnectionType(), "TCP/IP") << serviceName;
+        ASSERT_EQ(cap.getPort(), 7425) << serviceName;
+        ASSERT_EQ(info.getDeviceType().getId(), CONST_LT_STREAMING_ID) << serviceName;
+
+        const auto options = cap.getAvailableTransportOptions();
+        ASSERT_EQ(options.getKeyList(), List<IString>(CONST_LT_TRANSPORT_WS)) << serviceName;
+        ASSERT_EQ(options.get(CONST_LT_TRANSPORT_WS).getPort(), 7425) << serviceName;
+        ASSERT_EQ(options.get(CONST_LT_TRANSPORT_WS).getSecurityMode(), SecurityMode::None) << serviceName;
+    }
 }
 
-TEST_F(WebsocketStreamingClientModuleTest, PopulateDiscoveredDeviceLegacyWsService)
+TEST_F(WebsocketStreamingClientModuleTest, WssServiceNeedsTlsBuild)
 {
-    const auto info = populateDiscoveredDevice(makeDiscoveredDevice(CONST_WS_SERVICE_NAME, 7425));
+    const bool tls = DefaultLtTransportOptions().hasKey(CONST_LT_TRANSPORT_WSS);
+    ASSERT_EQ(isSupportedServiceName(CONST_LT_WSS_SERVICE_NAME), tls);
+    ASSERT_EQ(populateDiscoveredDevice(makeDiscoveredDevice(CONST_LT_WSS_SERVICE_NAME, 7415)).assigned(), tls);
+    if (!tls)
+        return;
+
+    const auto cap = firstCapability(populateDiscoveredDevice(makeDiscoveredDevice(CONST_LT_WSS_SERVICE_NAME, 7415)));
+    const auto options = cap.getAvailableTransportOptions();
+    ASSERT_EQ(options.getKeyList(), List<IString>(CONST_LT_TRANSPORT_WSS));
+    ASSERT_EQ(options.get(CONST_LT_TRANSPORT_WSS).getSecurityMode(), SecurityMode::Encrypted);
+    ASSERT_EQ(cap.getPort(), 7415);
+    ASSERT_EQ(cap.getConnectionStrings()[0], "daq.lt://192.168.1.10:7415/");
+}
+
+TEST_F(WebsocketStreamingClientModuleTest, PopulateDiscoveredDevicePrefersTheNewestWsService)
+{
+    const auto wsPort = [](const DiscoveredServices& services)
+    { return firstCapability(populateDiscoveredDevice(services)).getAvailableTransportOptions().get(CONST_LT_TRANSPORT_WS).getPort(); };
+
+    ASSERT_EQ(wsPort({makeDeviceService(CONST_WS_SERVICE_NAME, 7401),
+                      makeDeviceService(CONST_LT_SERVICE_NAME, 7402),
+                      makeDeviceService(CONST_LT_WS_SERVICE_NAME, 7403)}),
+              7403);
+    ASSERT_EQ(wsPort({makeDeviceService(CONST_WS_SERVICE_NAME, 7401), makeDeviceService(CONST_LT_SERVICE_NAME, 7402)}), 7402);
+    ASSERT_EQ(wsPort({makeDeviceService(CONST_WS_SERVICE_NAME, 7401)}), 7401);
+}
+
+TEST_F(WebsocketStreamingClientModuleTest, PopulateDiscoveredDeviceOfBothChannels)
+{
+    if (!DefaultLtTransportOptions().hasKey(CONST_LT_TRANSPORT_WSS))
+        GTEST_SKIP() << "Needs a build with the TLS channel";
+
+    const auto cap = firstCapability(populateDiscoveredDevice({makeDeviceService(CONST_LT_WSS_SERVICE_NAME, 7415),
+                                                               makeDeviceService(CONST_LT_SERVICE_NAME, 7414),
+                                                               makeDeviceService(CONST_LT_WS_SERVICE_NAME, 7414)}));
+
+    // In the order of the types, whatever the order discovered
+    const auto options = cap.getAvailableTransportOptions();
+    ASSERT_EQ(options.getKeyList(), List<IString>(CONST_LT_TRANSPORT_WS, CONST_LT_TRANSPORT_WSS));
+    ASSERT_EQ(options.get(CONST_LT_TRANSPORT_WS).getPort(), 7414);
+    ASSERT_EQ(options.get(CONST_LT_TRANSPORT_WSS).getPort(), 7415);
+    ASSERT_EQ(cap.getPort(), 7414);
+}
+
+TEST_F(WebsocketStreamingClientModuleTest, PopulateDiscoveredDeviceUsesAddressesAndPropertiesOfDefaultService)
+{
+    if (!DefaultLtTransportOptions().hasKey(CONST_LT_TRANSPORT_WSS))
+        GTEST_SKIP() << "Needs a build with the TLS channel";
+
+    const std::unordered_map<std::string, std::string> identity{{"manufacturer", "Man"}, {"serialNumber", "Serial"}};
+    auto wsProperties = identity;
+    wsProperties["path"] = "/ws";
+    auto wssProperties = identity;
+    wssProperties["path"] = "/wss";
+    wssProperties["onlyWss"] = "yes";
+
+    const auto info = populateDiscoveredDevice(
+        {makeDiscoveredDevice(CONST_LT_WSS_SERVICE_NAME, 7415, {"192.168.1.10", "172.16.0.9"}, {}, wssProperties),
+         makeDiscoveredDevice(CONST_LT_WS_SERVICE_NAME, 7414, {"192.168.1.10", "10.0.0.5"}, {}, wsProperties)});
     const auto cap = firstCapability(info);
 
-    ASSERT_EQ(cap.getProtocolId(), CONST_LT_STREAMING_ID);
-    ASSERT_EQ(cap.getProtocolName(), CONST_LT_STREAMING_ID);
-    ASSERT_EQ(cap.getPrefix(), CONST_LT_STREAMING_PREFIX);
-    ASSERT_EQ(cap.getProtocolType(), ProtocolType::Streaming);
-    ASSERT_EQ(cap.getConnectionType(), "TCP/IP");
-    ASSERT_EQ(cap.getPort(), 7425);
-    ASSERT_EQ(info.getDeviceType().getId(), CONST_LT_STREAMING_ID);
+    const auto asSet = [](const ListPtr<IString>& list) { return std::set<std::string>(list.begin(), list.end()); };
+    ASSERT_EQ(asSet(cap.getConnectionStrings()), (std::set<std::string>{"daq.lt://192.168.1.10:7414/ws", "daq.lt://10.0.0.5:7414/ws"}));
+    ASSERT_EQ(asSet(cap.getAddresses()), (std::set<std::string>{"192.168.1.10", "10.0.0.5"}));
+    ASSERT_EQ(info.getPropertyValue("onlyWss"), "yes");
+}
+
+TEST_F(WebsocketStreamingClientModuleTest, PopulateDiscoveredDeviceWithoutServicesIsNotListed)
+{
+    ASSERT_FALSE(populateDiscoveredDevice(DiscoveredServices{}).assigned());
 }
 
 TEST_F(WebsocketStreamingClientModuleTest, CompleteServerCapabilityDefaultPort)
@@ -389,6 +458,28 @@ TEST_F(WebsocketStreamingClientModuleTest, CompleteServerCapabilityDropsUnknownO
     ASSERT_EQ(target.getConnectionString(), "daq.lt://192.168.1.10:7501");
 }
 
+TEST_F(WebsocketStreamingClientModuleTest, CompleteServerCapabilityListsOptionsInTypeOrder)
+{
+    if (!DefaultLtTransportOptions().hasKey(CONST_LT_TRANSPORT_WSS))
+        GTEST_SKIP() << "Needs a build with the TLS channel";
+
+    auto module = CreateModule();
+
+    auto options = Dict<IString, ITransportOption>();
+    options.set(CONST_LT_TRANSPORT_WSS, TransportOptionBuilder(CONST_LT_TRANSPORT_WSS).setPort(7502).build());
+    options.set(CONST_LT_TRANSPORT_WS, TransportOptionBuilder(CONST_LT_TRANSPORT_WS).setPort(7501).build());
+
+    auto target = ServerCapability(CONST_LT_STREAMING_ID, CONST_LT_STREAMING_ID, ProtocolType::Streaming);
+    target.setPrefix(CONST_LT_STREAMING_PREFIX);
+    target.setAvailableTransportOptions(options);
+
+    ASSERT_TRUE(completeServerCapability(module, makeSourceCapability("192.168.1.10", "daq.opcua"), target));
+
+    ASSERT_EQ(target.getAvailableTransportOptions().getKeyList(), List<IString>(CONST_LT_TRANSPORT_WS, CONST_LT_TRANSPORT_WSS));
+    ASSERT_EQ(target.getPort(), 7501);
+    ASSERT_EQ(target.getConnectionString(), "daq.lt://192.168.1.10:7501");
+}
+
 TEST_F(WebsocketStreamingClientModuleTest, CompleteServerCapabilityWithoutSupportedOptionHasNoAddresses)
 {
     auto module = CreateModule();
@@ -431,9 +522,9 @@ TEST_F(WebsocketStreamingClientModuleTest, CompleteServerCapabilityReusesStringO
     ASSERT_EQ(otherPort.getConnectionString(), "daq.lt://192.168.1.10:7415/lt");
 }
 
-TEST_F(WebsocketStreamingClientModuleTest, PopulateDiscoveredDeviceUnknownServiceThrows)
+TEST_F(WebsocketStreamingClientModuleTest, PopulateDiscoveredDeviceUnknownServiceIsNotListed)
 {
-    ASSERT_THROW(populateDiscoveredDevice(makeDiscoveredDevice("_streaming-xx._tcp.local.")), InvalidParameterException);
+    ASSERT_FALSE(populateDiscoveredDevice(makeDiscoveredDevice("_streaming-xx._tcp.local.")).assigned());
 }
 
 TEST_F(WebsocketStreamingClientModuleTest, PopulateDiscoveredDeviceConnectionStrings)

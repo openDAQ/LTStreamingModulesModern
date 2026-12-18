@@ -5,6 +5,7 @@
 #include <websocket_streaming_client_module/version.h>
 #include <websocket_streaming_client_module/websocket_streaming_client_module_impl.h>
 #include <websocket_streaming/constants.h>
+#include <websocket_streaming/lt_transport_options.h>
 #include <websocket_streaming/ws_streaming.h>
 
 #include <opendaq/module_ptr.h>
@@ -51,9 +52,31 @@ protected:
         return reinterpret_cast<WebsocketStreamingClientModule*>(module.getObject())->acceptsStreamingConnectionParameters(connectionString, config);
     }
 
+    using DiscoveredServices = std::vector<discovery::MdnsDiscoveredDevice>;
+
     static DeviceInfoPtr populateDiscoveredDevice(const discovery::MdnsDiscoveredDevice& discoveredDevice)
     {
-        return WebsocketStreamingClientModule::populateDiscoveredDevice(discoveredDevice);
+        return populateDiscoveredDevice(DiscoveredServices{discoveredDevice});
+    }
+
+    // The services are of one device
+    static DeviceInfoPtr populateDiscoveredDevice(const DiscoveredServices& services)
+    {
+        const auto groups = discovery::DiscoveryClient::groupMdnsServices(services);
+        EXPECT_LE(groups.size(), 1u);
+        return WebsocketStreamingClientModule::populateDiscoveredDevice(groups.empty() ? discovery::MdnsDiscoveredServiceGroup{} : groups[0]);
+    }
+
+    static bool isSupportedServiceName(const std::string& serviceName)
+    {
+        return WebsocketStreamingClientModule::isSupportedServiceName(serviceName);
+    }
+
+    static discovery::MdnsDiscoveredDevice makeDeviceService(const std::string& serviceName,
+                                                             uint32_t servicePort,
+                                                             const std::string& serialNumber = "Serial")
+    {
+        return makeDiscoveredDevice(serviceName, servicePort, {"192.168.1.10"}, {}, {{"manufacturer", "Man"}, {"serialNumber", serialNumber}});
     }
 
     static Bool completeServerCapability(const ModulePtr& module,
