@@ -32,11 +32,44 @@ class WebsocketStreamingClientModuleTest : public testing::Test
 protected:
     using ConnectionParameters = WebsocketStreamingClientModule::ConnectionParameters;
 
+#ifdef DAQMODULES_LT_STREAMING_SDK_3_40
     static StringPtr formConnectionString(const StringPtr& connectionString,
                                           const PropertyObjectPtr& config,
                                           ConnectionParameters* outParams = nullptr)
     {
         return WebsocketStreamingClientModule::formConnectionString(connectionString, config, outParams);
+    }
+#else
+    static StringPtr formConnectionString(const StringPtr& connectionString, Int port, ConnectionParameters* outParams = nullptr)
+    {
+        return WebsocketStreamingClientModule::formConnectionString(connectionString, port, outParams);
+    }
+
+    // The parameters of a streaming connection over the option at the port
+    static ConnectionParamsPtr streamingParams(const ModulePtr& module,
+                                               const StringPtr& connectionString,
+                                               const TransportOptionPtr& option,
+                                               const PropertyObjectPtr& config = nullptr,
+                                               bool portExplicit = false)
+    {
+        return ConnectionParamsBuilder()
+            .setComponentType(module.getAvailableStreamingTypes().get(CONST_LT_STREAMING_ID))
+            .setConnectionString(connectionString)
+            .setConfig(config)
+            .setTransportOption(option)
+            .setPortExplicit(portExplicit)
+            .build();
+    }
+#endif
+
+    // For the parsing checks that hold on both SDK versions
+    static StringPtr parseConnectionString(const StringPtr& connectionString, ConnectionParameters* outParams = nullptr)
+    {
+#ifdef DAQMODULES_LT_STREAMING_SDK_3_40
+        return WebsocketStreamingClientModule::formConnectionString(connectionString, nullptr, outParams);
+#else
+        return WebsocketStreamingClientModule::formConnectionString(connectionString, DEFAULT_WS_STREAMING_PORT, outParams);
+#endif
     }
 
     static StringPtr createUrlConnectionString(const StringPtr& host, const IntegerPtr& port, const StringPtr& path)

@@ -87,39 +87,24 @@ StreamingTypePtr WsStreaming::createType()
 WsStreaming::WsStreaming(
         const StringPtr& connectionString,
         const ContextPtr& context,
-        const PropertyObjectPtr& config)
+        const StringPtr& host,
+        Int port,
+        const StringPtr& path,
+        bool secure)
     : Streaming(connectionString, context, true)
+    , isSecureChannel(secure)
     , ioContext{1}
     , wsClient(ioContext.get_executor())
 {
-    // NOTE! The 'port' property is not used there. The formed 'connectionString'
-    // must contain the port number.
-
-    // The ws-streaming library wants a URL like ws://1.2.3.4:7418/foo.
-    // So we simply need to replace the daq.lt:// prefix with ws://
-    wsConnectionString = connectionString.toStdString();
-    boost::replace_all(wsConnectionString, "daq.lt://", "ws://");
-    boost::replace_all(wsConnectionString, "daq.ws://", "ws://");
-
-#ifndef DAQMODULES_LT_STREAMING_SDK_3_40
-    const auto effectiveConfig = populateConfigFromDefault(config);
-
-    // The connection runs over the transport option its config selects
-    const StringPtr optionId = effectiveConfig.getPropertyValue(TransportOptionConfigProperty);
-    if (!DefaultLtTransportOptions().hasKey(optionId))
-        DAQ_THROW_EXCEPTION(NotFoundException, "The LT client has no transport option \"{}\"", optionId);
-
-    if (optionId != CONST_LT_TRANSPORT_WS)
-    {
-        isSecureChannel = true;
-        boost::replace_first(wsConnectionString, "ws://", "wss://");
-    }
-#endif
+    // The ws-streaming library wants a URL like ws://1.2.3.4:7418/foo
+    wsConnectionString = "ws://" + host.toStdString() + ":" + std::to_string(port) + path.toStdString();
 
 #if DAQMODULES_LT_STREAMING_ENABLE_TLS
 
     if (isSecureChannel)
     {
+        boost::replace_first(wsConnectionString, "ws://", "wss://");
+
         LOG_I("Secure channel requested, enabling TLS");
 
         // The client has no certificate settings: it accepts any server certificate and presents none
@@ -169,7 +154,7 @@ void WsStreaming::connect()
             DAQ_THROW_EXCEPTION(AuthenticationFailedException,
                 "TLS handshake with {} failed: {}. The server may require a client certificate, "
                 "which this client does not send",
-                connectionString.toStdString(), ec.message());
+                wsConnectionString, ec.message());
         }
 
         if (isTlsRejection(isSecureChannel, ec))
@@ -178,13 +163,13 @@ void WsStreaming::connect()
                 "Failed to connect to {}: the peer closed the TLS connection during or right after "
                 "the handshake ({}). This usually means the server requires a client certificate, "
                 "which this client does not send",
-                connectionString.toStdString(), ec.message());
+                wsConnectionString, ec.message());
         }
 
 #endif
 
         DAQ_THROW_EXCEPTION(NotFoundException,
-            "Failed to connect to {}: {}", connectionString.toStdString(), ec.message());
+            "Failed to connect to {}: {}", wsConnectionString, ec.message());
     }
 }
 
@@ -227,36 +212,16 @@ WsStreaming::~WsStreaming()
     disconnect();
 }
 
-PropertyObjectPtr WsStreaming::populateConfigFromDefault(const PropertyObjectPtr& config)
-{
-    const auto defaultConfig = createDefaultConfig();
-
-    if (!config.assigned())
-        return defaultConfig;
-
-    for (const auto& prop : defaultConfig.getAllProperties())
-    {
-        if (config.hasProperty(prop.getName()))
-            continue;
-
-        config.addProperty(prop.asPtr<IPropertyInternal>(true).clone());
-        config.setPropertyValue(prop.getName(), prop.getValue());
-    }
-
-    return config;
-}
-
 PropertyObjectPtr WsStreaming::createDefaultConfig()
 {
     auto obj = PropertyObject();
-#ifndef DAQMODULES_LT_STREAMING_SDK_3_40
-    obj.addProperty(StringPropertyBuilder(TransportOptionConfigProperty, CONST_LT_TRANSPORT_WS)
-                        .setSelectionValues(DefaultLtTransportOptions().getKeyList())
-                        .build());
-#endif
     obj.addProperty(IntPropertyBuilder(PROPERTY_WS_STREAMING_PORT_CLIENT, DEFAULT_WS_STREAMING_PORT)
                         .setMinValue(1)
                         .setMaxValue(65535)
+#ifndef DAQMODULES_LT_STREAMING_SDK_3_40
+                        .setDescription("Deprecated: set the port through the transport config instead. A changed value is the "
+                                        "port to connect at, and the add fails when the transport config sets another port")
+#endif
                         .build());
 
     return obj;

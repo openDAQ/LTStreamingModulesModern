@@ -27,7 +27,7 @@
 #include <opendaq/device_type_factory.h>
 #include <opendaq/address_info_factory.h>
 #ifndef DAQMODULES_LT_STREAMING_SDK_3_40
-#include <opendaq/connection_string_utils.h>
+#include <opendaq/connection_string_config.h>
 #endif
 
 #ifndef DAQMODULES_LT_STREAMING_SDK_3_40
@@ -52,6 +52,44 @@ using namespace websocket_streaming;
 
 namespace
 {
+
+// A Port changed in the config comes first, and must not differ from a port set in the transport config.
+Int ConnectionPort(const ConnectionParamsPtr& params,
+                   const PropertyObjectPtr& config,
+                   const TransportOptionPtr& option,
+                   [[maybe_unused]] const LoggerComponentPtr& loggerComponent)
+{
+    const Int configPort = config.getPropertyValue(PROPERTY_WS_STREAMING_PORT_CLIENT);
+    if (configPort != DEFAULT_WS_STREAMING_PORT)
+    {
+        const StringPtr connectionString = params.getConnectionString();
+        if (params.getPortExplicit() && configPort != option.getPort())
+        {
+            DAQ_THROW_EXCEPTION(InvalidParameterException,
+                                R"(Config property "Port" of "{}" is {}, but the transport config sets port {}, set only the latter)",
+                                connectionString,
+                                configPort,
+                                option.getPort());
+        }
+
+        LOG_D(R"(Connecting to "{}" at port {} set by the deprecated "Port" config property (port of the transport option: {}))",
+              connectionString,
+              configPort,
+              option.getPort());
+        return configPort;
+    }
+    return option.getPort();
+}
+
+bool IsTlsTransport(const StringPtr& id)
+{
+    return id == CONST_LT_TRANSPORT_WSS;
+}
+
+TransportOptionPtr ConnectedTransportOption(const TransportOptionPtr& option, Int port)
+{
+    return TransportOptionBuilderCopy(option).setPort(port).build();
+}
 
 // The announced options this build of the client can connect over, in the order of its types
 DictPtr<IString, ITransportOption> SupportedTransportOptions(const DictPtr<IString, ITransportOption>& announced)
@@ -179,10 +217,33 @@ DictPtr<IString, IStreamingType> WebsocketStreamingClientModule::onGetAvailableS
     return result;
 }
 
+#ifdef DAQMODULES_LT_STREAMING_SDK_3_40
+
 DevicePtr WebsocketStreamingClientModule::onCreateDevice(const StringPtr& connectionString,
                                                          const ComponentPtr& parent,
                                                          const PropertyObjectPtr& config)
 {
+
+#else
+
+DevicePtr WebsocketStreamingClientModule::onCreateDevice(const StringPtr& /*connectionString*/,
+                                                         const ComponentPtr& /*parent*/,
+                                                         const PropertyObjectPtr& /*config*/)
+{
+    DAQ_THROW_EXCEPTION(NotImplementedException, "The LT client requires a transport option. Use createDevice2 to pass it.");
+}
+
+DevicePtr WebsocketStreamingClientModule::onCreateDevice2(const ComponentPtr& parent, const ConnectionParamsPtr& params)
+{
+    const TransportOptionPtr transportOption = params.getTransportOption();
+    if (!transportOption.assigned())
+        return Module::onCreateDevice2(parent, params);
+
+    const StringPtr connectionString = params.getConnectionString();
+    const PropertyObjectPtr config = params.getConfig();
+
+#endif
+
     if (!connectionString.assigned())
         DAQ_THROW_EXCEPTION(ArgumentNullException);
 
@@ -199,15 +260,27 @@ DevicePtr WebsocketStreamingClientModule::onCreateDevice(const StringPtr& connec
     if (!deviceConfig.assigned())
         deviceConfig = WsStreamingDevice::createDefaultConfig();
 
-    ConnectionParameters params;
-    const StringPtr formedConnectionStr = formConnectionString(connectionString, deviceConfig, &params);
+    ConnectionParameters parsed;
+#ifdef DAQMODULES_LT_STREAMING_SDK_3_40
+    const StringPtr deviceConnectionString = formConnectionString(connectionString, deviceConfig, &parsed);
+    const StringPtr connectedString = deviceConnectionString;
+    const Int port = parsed.port;
+    const bool secure = false;
+#else
+    // The device keeps the connection string it is added with; the connection info names the port it is connected to
+    const Int port = ConnectionPort(params, deviceConfig, transportOption, loggerComponent);
+    const StringPtr connectedString = formConnectionString(connectionString, port, &parsed);
+    const StringPtr deviceConnectionString = formNewStyleConnectionString(connectionString);
+    const bool secure = IsTlsTransport(transportOption.getId());
+#endif
 
     std::scoped_lock lock(sync);
 
     std::string localId = fmt::format("websocket_pseudo_device{}", deviceIndex++);
     auto deviceType = WsStreamingDevice::createNewType();
     checkErrorInfo(deviceType.asPtr<IComponentTypePrivate>()->setModuleInfo(moduleInfo));
-    auto device = createWithImplementation<IDevice, WsStreamingDevice>(context, parent, localId, formedConnectionStr, deviceType, deviceConfig);
+    auto device = createWithImplementation<IDevice, WsStreamingDevice>(
+        context, parent, localId, deviceConnectionString, deviceType, String(parsed.host), port, String(parsed.path), secure);
 
     // Set the connection info for the device
     const auto wsStreamingType = WsStreaming::createType();
@@ -217,17 +290,16 @@ DevicePtr WebsocketStreamingClientModule::onCreateDevice(const StringPtr& connec
     connectionInfo.setProtocolName(wsStreamingType.getId());
     connectionInfo.setProtocolType(ProtocolType::Streaming);
     connectionInfo.setConnectionType("TCP/IP");
-    connectionInfo.addAddress(params.host);
+    connectionInfo.addAddress(parsed.host);
     connectionInfo.setPrefix(wsStreamingType.getConnectionStringPrefix());
-    connectionInfo.setConnectionString(formedConnectionStr);
+    connectionInfo.setConnectionString(connectedString);
 
 #ifdef DAQMODULES_LT_STREAMING_SDK_3_40
-    connectionInfo.setPort(params.port);
+    connectionInfo.setPort(parsed.port);
 #else
-    // Only the option the connection uses, at the port it is connected to; the device has filled in a missing one
-    const StringPtr optionId = deviceConfig.getPropertyValue(TransportOptionConfigProperty);
+    // Only the option the connection uses, at the port it is connected to
     auto connectedOptions = Dict<IString, ITransportOption>();
-    connectedOptions.set(optionId, LtTransportOption(optionId, params.port));
+    connectedOptions.set(transportOption.getId(), ConnectedTransportOption(transportOption, port));
     connectionInfo.setAvailableTransportOptions(connectedOptions);
 #endif
 
@@ -255,8 +327,29 @@ bool WebsocketStreamingClientModule::acceptsStreamingConnectionParameters(const 
     return false;
 }
 
+#ifdef DAQMODULES_LT_STREAMING_SDK_3_40
+
 StreamingPtr WebsocketStreamingClientModule::onCreateStreaming(const StringPtr& connectionString, const PropertyObjectPtr& config)
 {
+
+#else
+
+StreamingPtr WebsocketStreamingClientModule::onCreateStreaming(const StringPtr& /*connectionString*/, const PropertyObjectPtr& /*config*/)
+{
+    DAQ_THROW_EXCEPTION(NotImplementedException, "The LT client requires a transport option. Use createStreaming2 to pass it.");
+}
+
+StreamingPtr WebsocketStreamingClientModule::onCreateStreaming2(const ConnectionParamsPtr& params)
+{
+    const TransportOptionPtr transportOption = params.getTransportOption();
+    if (!transportOption.assigned())
+        return Module::onCreateStreaming2(params);
+
+    const StringPtr connectionString = params.getConnectionString();
+    const PropertyObjectPtr config = params.getConfig();
+
+#endif
+
     if (!connectionString.assigned())
         DAQ_THROW_EXCEPTION(ArgumentNullException);
 
@@ -267,8 +360,19 @@ StreamingPtr WebsocketStreamingClientModule::onCreateStreaming(const StringPtr& 
     if (!streamingConfig.assigned())
         streamingConfig = WsStreaming::createDefaultConfig();
 
-    const StringPtr str = formConnectionString(connectionString, streamingConfig);
-    auto streaming = createWithImplementation<IStreaming, WsStreaming>(str, context, streamingConfig);
+    ConnectionParameters parsed;
+#ifdef DAQMODULES_LT_STREAMING_SDK_3_40
+    const StringPtr streamingConnectionString = formConnectionString(connectionString, streamingConfig, &parsed);
+    const Int port = parsed.port;
+    const bool secure = false;
+#else
+    const Int port = ConnectionPort(params, streamingConfig, transportOption, loggerComponent);
+    formConnectionString(connectionString, port, &parsed);
+    const StringPtr streamingConnectionString = connectionString;
+    const bool secure = IsTlsTransport(transportOption.getId());
+#endif
+    auto streaming = createWithImplementation<IStreaming, WsStreaming>(
+        streamingConnectionString, context, String(parsed.host), port, String(parsed.path), secure);
     reinterpret_cast<WsStreaming*>(streaming.getObject())->connect();
     return streaming;
 }
@@ -334,7 +438,7 @@ Bool WebsocketStreamingClientModule::onCompleteServerCapability(const ServerCapa
 #else
         // The connection string of the capability names the port of its default option. The string of the
         // connection is taken over only if it names that port too: the connection may use another option.
-        if (source.getPrefix() == target.getPrefix() && GetConnectionStringPort(sourceConnectionString) == std::optional<Int>(port))
+        if (source.getPrefix() == target.getPrefix() && getAddressPort(sourceConnectionString) == port)
 #endif
         {
             connectionString = sourceConnectionString;
@@ -365,9 +469,15 @@ StringPtr WebsocketStreamingClientModule::createUrlConnectionString(const String
     return String(fmt::format("{}://{}:{}{}", CONST_LT_STREAMING_PREFIX, host, port, path));
 }
 
+#ifdef DAQMODULES_LT_STREAMING_SDK_3_40
 StringPtr WebsocketStreamingClientModule::formConnectionString(const StringPtr& connectionString,
                                                                const PropertyObjectPtr& config,
                                                                ConnectionParameters* outParams)
+#else
+StringPtr WebsocketStreamingClientModule::formConnectionString(const StringPtr& connectionString,
+                                                               Int port,
+                                                               ConnectionParameters* outParams)
+#endif
 {
     std::string urlString = formNewStyleConnectionString(connectionString).toStdString();
     std::smatch match;
@@ -408,18 +518,18 @@ StringPtr WebsocketStreamingClientModule::formConnectionString(const StringPtr& 
             }
         }
         writePort = match[3].matched || (portFromConfig && !portFromConfigIsDefault);
+        if (outParams->port == 0)
+            outParams->port = DEFAULT_WS_STREAMING_PORT;
 #else
-        // The port of the string is not the one to connect at: the openDAQ core puts that into the config's Port
-        if (config.assigned() && config.hasProperty(PROPERTY_WS_STREAMING_PORT_CLIENT))
-            outParams->port = config.getPropertyValue(PROPERTY_WS_STREAMING_PORT_CLIENT);
+        // The port the connection uses replaces the port of the string; a string without a port gets none
+        outParams->port = static_cast<std::uint16_t>(port);
+        writePort = match[3].matched;
 #endif
     }
     else
     {
         DAQ_THROW_EXCEPTION(InvalidParameterException, "Could not parse connection string: {}", connectionString);
     }
-    if (outParams->port == 0)
-        outParams->port = DEFAULT_WS_STREAMING_PORT;
 
     std::string output = outParams->prefix + outParams->host;
     if (writePort)

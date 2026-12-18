@@ -164,13 +164,10 @@ TEST_F(WebsocketStreamingClientModuleTest, FormConnectionStringKeepsPortAndPath)
 
 #else
 
-TEST_F(WebsocketStreamingClientModuleTest, FormConnectionStringTakesPortFromConfigNotString)
+TEST_F(WebsocketStreamingClientModuleTest, FormConnectionStringTakesGivenPortNotStringPort)
 {
-    auto config = PropertyObject();
-    config.addProperty(IntProperty(PROPERTY_WS_STREAMING_PORT_CLIENT, 7500));
-
     ConnectionParameters params;
-    const auto result = formConnectionString("daq.lt://host:1234/foo", config, &params);
+    const auto result = formConnectionString("daq.lt://host:1234/foo", 7500, &params);
 
     ASSERT_EQ(result, "daq.lt://host:7500/foo");
     ASSERT_EQ(params.host, "host");
@@ -183,7 +180,7 @@ TEST_F(WebsocketStreamingClientModuleTest, FormConnectionStringTakesPortFromConf
 TEST_F(WebsocketStreamingClientModuleTest, FormConnectionStringDefaultsPath)
 {
     ConnectionParameters params;
-    formConnectionString("daq.lt://host:1234", nullptr, &params);
+    parseConnectionString("daq.lt://host:1234", &params);
 
     ASSERT_EQ(params.path, "");
 }
@@ -236,24 +233,22 @@ TEST_F(WebsocketStreamingClientModuleTest, FormConnectionStringIpv6TakesPortFrom
 
 #else
 
-TEST_F(WebsocketStreamingClientModuleTest, FormConnectionStringWritesDefaultPortWithoutConfig)
+TEST_F(WebsocketStreamingClientModuleTest, FormConnectionStringAddsNoPort)
 {
-    ASSERT_EQ(formConnectionString("daq.lt://host", nullptr), "daq.lt://host:7414");
-    ASSERT_EQ(formConnectionString("daq.lt://host:1234", nullptr), "daq.lt://host:7414");
+    ConnectionParameters params;
+    ASSERT_EQ(formConnectionString("daq.lt://host", 7415, &params), "daq.lt://host");
+    ASSERT_EQ(params.port, 7415);
 }
 
 TEST_F(WebsocketStreamingClientModuleTest, FormConnectionStringNormalizesOldStylePrefixes)
 {
-    ASSERT_EQ(formConnectionString("daq.ws://host/", nullptr), "daq.lt://host:7414/");
+    ASSERT_EQ(formConnectionString("daq.ws://host/", 7414), "daq.lt://host/");
 }
 
 TEST_F(WebsocketStreamingClientModuleTest, FormConnectionStringParsesIpv6)
 {
-    auto config = PropertyObject();
-    config.addProperty(IntProperty(PROPERTY_WS_STREAMING_PORT_CLIENT, 7500));
-
     ConnectionParameters params;
-    const auto result = formConnectionString("daq.lt://[::1]:1234/", config, &params);
+    const auto result = formConnectionString("daq.lt://[::1]:1234/", 7500, &params);
 
     ASSERT_EQ(result, "daq.lt://[::1]:7500/");
     ASSERT_EQ(params.host, "[::1]");
@@ -265,14 +260,14 @@ TEST_F(WebsocketStreamingClientModuleTest, FormConnectionStringParsesIpv6)
 TEST_F(WebsocketStreamingClientModuleTest, FormConnectionStringParsesIpv6WithZoneId)
 {
     ConnectionParameters params;
-    ASSERT_NO_THROW(formConnectionString("daq.lt://[fe80::1%eth0]/", nullptr, &params));
+    ASSERT_NO_THROW(parseConnectionString("daq.lt://[fe80::1%eth0]/", &params));
     ASSERT_EQ(params.host, "[fe80::1%eth0]");
 }
 
 TEST_F(WebsocketStreamingClientModuleTest, FormConnectionStringParsesPrefixless)
 {
     ConnectionParameters params;
-    formConnectionString("host:1234", nullptr, &params);
+    parseConnectionString("host:1234", &params);
 
     ASSERT_EQ(params.prefix, "");
     ASSERT_EQ(params.host, "host");
@@ -283,7 +278,7 @@ TEST_F(WebsocketStreamingClientModuleTest, FormConnectionStringParsesPrefixless)
 
 TEST_F(WebsocketStreamingClientModuleTest, FormConnectionStringThrowsOnUnparsable)
 {
-    ASSERT_THROW(formConnectionString("", nullptr), InvalidParameterException);
+    ASSERT_THROW(parseConnectionString(""), InvalidParameterException);
 }
 
 TEST_F(WebsocketStreamingClientModuleTest, AcceptsAllPrefixes)
@@ -316,14 +311,6 @@ TEST_F(WebsocketStreamingClientModuleTest, AcceptsStreamingRejectsEmpty)
     ASSERT_FALSE(acceptsStreamingConnectionParameters(module, "daq.lts://h", nullptr));
 }
 
-TEST_F(WebsocketStreamingClientModuleTest, InsecureStreamingCompletesNullConfig)
-{
-    // The plain channel completes a missing configuration too, and so fails on the unreachable
-    // peer rather than on the configuration.
-    auto streaming = createWithImplementation<IStreaming, WsStreaming>(String("daq.lt://127.0.0.1:1/"), NullContext(), nullptr);
-    ASSERT_THROW(reinterpret_cast<WsStreaming*>(streaming.getObject())->connect(), NotFoundException);
-}
-
 TEST_F(WebsocketStreamingClientModuleTest, DefaultStreamingConfig)
 {
     auto module = CreateModule();
@@ -331,21 +318,7 @@ TEST_F(WebsocketStreamingClientModuleTest, DefaultStreamingConfig)
     auto config = type.createDefaultConfig();
     ASSERT_TRUE(config.assigned());
 
-#ifdef DAQMODULES_LT_STREAMING_SDK_3_40
     ASSERT_EQ(config.getAllProperties().getCount(), 1u);
-#else
-    ASSERT_EQ(config.getAllProperties().getCount(), 2u);
-
-    const auto option = config.getProperty(TransportOptionConfigProperty);
-    ASSERT_EQ(option.getValueType(), CoreType::ctString);
-    ASSERT_EQ(config.getPropertyValue(TransportOptionConfigProperty), CONST_LT_TRANSPORT_WS);
-
-    const ListPtr<IString> selectable = option.getSelectionValues();
-    const auto optionIds = type.getAvailableTransportOptions().getKeyList();
-    ASSERT_EQ(selectable.getCount(), optionIds.getCount());
-    for (SizeT i = 0; i < optionIds.getCount(); ++i)
-        ASSERT_EQ(selectable[i], optionIds[i]);
-#endif
 
     const auto port = config.getProperty(PROPERTY_WS_STREAMING_PORT_CLIENT);
     ASSERT_EQ(port.getValueType(), CoreType::ctInt);
@@ -381,14 +354,56 @@ TEST_F(WebsocketStreamingClientModuleTest, TypesListTransportOptions)
 
 TEST_F(WebsocketStreamingClientModuleTest, UnknownTransportOptionIsRejected)
 {
-    // Built by hand: the default config allows only the listed options
-    auto config = PropertyObject();
-    config.addProperty(StringProperty(TransportOptionConfigProperty, "unknown"));
-
     auto module = CreateModule();
-    ASSERT_THROW_MSG(module.createStreaming("daq.lt://127.0.0.1:1/", config),
-                     NotFoundException,
-                     "The LT client has no transport option \"unknown\"");
+    const auto option = TransportOptionBuilder("unknown").setPort(1).build();
+    ASSERT_THROW_MSG(module.createStreaming2(streamingParams(module, "daq.lt://127.0.0.1:1/", option)),
+                     InvalidParameterException,
+                     "has no transport option \"unknown\"");
+}
+
+TEST_F(WebsocketStreamingClientModuleTest, CreateDeviceWithoutTransportOptionIsNotImplemented)
+{
+    auto module = CreateModule();
+    ASSERT_THROW_MSG(module.createDevice("daq.lt://127.0.0.1:1/", nullptr),
+                     NotImplementedException,
+                     "The LT client requires a transport option. Use createDevice2 to pass it.");
+}
+
+TEST_F(WebsocketStreamingClientModuleTest, CreateStreamingWithoutTransportOptionIsNotImplemented)
+{
+    auto module = CreateModule();
+    ASSERT_THROW_MSG(module.createStreaming("daq.lt://127.0.0.1:1/", nullptr),
+                     NotImplementedException,
+                     "The LT client requires a transport option. Use createStreaming2 to pass it.");
+}
+
+// Nothing listens at ports 1 to 3, so the error names the URL the client connected to
+
+TEST_F(WebsocketStreamingClientModuleTest, StreamingConnectsAtPortOfTransportOption)
+{
+    auto module = CreateModule();
+    const auto params = streamingParams(module, "daq.lt://127.0.0.1:3/", LtTransportOption(CONST_LT_TRANSPORT_WS, 1));
+    ASSERT_THROW_MSG(module.createStreaming2(params), NotFoundException, "ws://127.0.0.1:1/");
+}
+
+TEST_F(WebsocketStreamingClientModuleTest, StreamingConnectsAtChangedConfigPort)
+{
+    auto module = CreateModule();
+    auto config = WsStreaming::createDefaultConfig();
+    config.setPropertyValue(PROPERTY_WS_STREAMING_PORT_CLIENT, 2);
+
+    const auto params = streamingParams(module, "daq.lt://127.0.0.1:3/", LtTransportOption(CONST_LT_TRANSPORT_WS, 1), config);
+    ASSERT_THROW_MSG(module.createStreaming2(params), NotFoundException, "ws://127.0.0.1:2/");
+}
+
+TEST_F(WebsocketStreamingClientModuleTest, ChangedConfigPortConflictsWithExplicitPort)
+{
+    auto module = CreateModule();
+    auto config = WsStreaming::createDefaultConfig();
+    config.setPropertyValue(PROPERTY_WS_STREAMING_PORT_CLIENT, 2);
+
+    const auto params = streamingParams(module, "daq.lt://127.0.0.1:3/", LtTransportOption(CONST_LT_TRANSPORT_WS, 1), config, true);
+    ASSERT_THROW_MSG(module.createStreaming2(params), InvalidParameterException, "but the transport config sets port 1");
 }
 
 TEST_F(WebsocketStreamingClientModuleTest, PopulateDiscoveredDeviceWsServices)
