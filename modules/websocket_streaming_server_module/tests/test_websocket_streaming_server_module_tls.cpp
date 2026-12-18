@@ -3,32 +3,16 @@
 
 #include "test_websocket_streaming_server_module.h"
 
-TEST_F(WsStreamingServerModuleTest, CreateServerRejectsMtlsWithoutCa)
-{
-    const auto instance = Instance();
-    auto module = CreateModule(instance.getContext());
-
-    auto config = module.getAvailableServerTypes().get("OpenDAQLTStreaming").createDefaultConfig();
-    config.setPropertyValue(PROPERTY_ENABLE_WS_STREAMING_PORT_SERVER, False);
-    config.setPropertyValue(PROPERTY_ENABLE_WS_CONTROL_PORT_SERVER, False);
-    config.setPropertyValue(PROPERTY_ENABLE_WSS_STREAMING_PORT_SERVER, True);
-
-    ASSERT_THROW_MSG(module.createServer("OpenDAQLTStreaming", instance.getRootDevice(), config),
-                     InvalidParameterException,
-                     "Mutual TLS is enabled but no CA certificate file path is configured");
-}
-
 TEST_F(WsStreamingServerModuleTest, CreateServerRejectsEmptyCertificatePath)
 {
     const auto instance = Instance();
     auto module = CreateModule(instance.getContext());
 
     auto config = module.getAvailableServerTypes().get("OpenDAQLTStreaming").createDefaultConfig();
-    config.setPropertyValue(PROPERTY_ENABLE_WS_STREAMING_PORT_SERVER, False);
+    config.setPropertyValue(PROPERTY_ENABLE_PLAIN_TRANSPORT_SERVER, False);
     config.setPropertyValue(PROPERTY_ENABLE_WS_CONTROL_PORT_SERVER, False);
-    config.setPropertyValue(PROPERTY_ENABLE_WSS_STREAMING_PORT_SERVER, True);
-    config.setPropertyValue(PROPERTY_ENABLE_MTLS_SERVER, False);
-    config.setPropertyValue(PROPERTY_WSS_KEY_FILE_PATH_SERVER, "some-key.pem");
+    config.setPropertyValue(PROPERTY_ENABLE_TLS_TRANSPORT_SERVER, True);
+    config.setPropertyValue(PROPERTY_TLS_PRIVATE_KEY_PATH_SERVER, "some-key.pem");
 
     ASSERT_THROW_MSG(module.createServer("OpenDAQLTStreaming", instance.getRootDevice(), config),
                      InvalidParameterException,
@@ -41,11 +25,10 @@ TEST_F(WsStreamingServerModuleTest, CreateServerRejectsEmptyKeyPath)
     auto module = CreateModule(instance.getContext());
 
     auto config = module.getAvailableServerTypes().get("OpenDAQLTStreaming").createDefaultConfig();
-    config.setPropertyValue(PROPERTY_ENABLE_WS_STREAMING_PORT_SERVER, False);
+    config.setPropertyValue(PROPERTY_ENABLE_PLAIN_TRANSPORT_SERVER, False);
     config.setPropertyValue(PROPERTY_ENABLE_WS_CONTROL_PORT_SERVER, False);
-    config.setPropertyValue(PROPERTY_ENABLE_WSS_STREAMING_PORT_SERVER, True);
-    config.setPropertyValue(PROPERTY_ENABLE_MTLS_SERVER, False);
-    config.setPropertyValue(PROPERTY_WSS_CERT_FILE_PATH_SERVER, "some-cert.pem");
+    config.setPropertyValue(PROPERTY_ENABLE_TLS_TRANSPORT_SERVER, True);
+    config.setPropertyValue(PROPERTY_TLS_CERTIFICATE_PATH_SERVER, "some-cert.pem");
 
     ASSERT_THROW_MSG(module.createServer("OpenDAQLTStreaming", instance.getRootDevice(), config),
                      InvalidParameterException,
@@ -58,11 +41,11 @@ TEST_F(WsStreamingServerModuleTest, CreateServerRejectsControlPortWithoutStreami
     auto module = CreateModule(instance.getContext());
 
     auto config = CreateWsOnlyConfig(module, 7658);
-    config.setPropertyValue(PROPERTY_ENABLE_WS_STREAMING_PORT_SERVER, False);
+    config.setPropertyValue(PROPERTY_ENABLE_PLAIN_TRANSPORT_SERVER, False);
     config.setPropertyValue(PROPERTY_ENABLE_WS_CONTROL_PORT_SERVER, True);
-    config.setPropertyValue(PROPERTY_ENABLE_WSS_STREAMING_PORT_SERVER, True);
+    config.setPropertyValue(PROPERTY_ENABLE_TLS_TRANSPORT_SERVER, True);
 
     ASSERT_THROW_MSG(module.createServer("OpenDAQLTStreaming", instance.getRootDevice(), config),
                      InvalidParameterException,
-                     "The control port cannot be enabled without the websocket streaming port");
+                     "\"EnableControlPort\" cannot be enabled without \"EnablePlainTransport\"");
 }

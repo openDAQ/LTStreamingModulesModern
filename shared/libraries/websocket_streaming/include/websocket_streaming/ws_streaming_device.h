@@ -59,27 +59,7 @@ class WsStreamingDevice : public Device
          */
         static DeviceTypePtr createNewType();
 
-#if DAQMODULES_LT_STREAMING_ENABLE_TLS
-
-        /*!
-         * @brief Creates an openDAQ device type for the new-style `daq.lts://` connection string
-         * with secure TLS channel.
-         *
-         * Only available in a build with the TLS channel enabled.
-         *
-         * @return An openDAQ device type for the new-style `daq.lts://` connection string.
-         */
-        static DeviceTypePtr createNewSecureType();
-
-#endif
-
         static PropertyObjectPtr createDefaultConfig();
-
-#if DAQMODULES_LT_STREAMING_ENABLE_TLS
-
-        static PropertyObjectPtr createDefaultSecureConfig();
-
-#endif
 
         /*!
          * @brief Opens a new WebSocket streaming connection.
@@ -92,8 +72,12 @@ class WsStreamingDevice : public Device
          * @param context The openDAQ context object.
          * @param parent The openDAQ parent component.
          * @param localId The local ID of this component.
-         * @param connectionString The connection string, which must have a `daq.ws://` or
-         *     `daq.lt://` prefix.
+         * @param connectionString The connection string of the device. The device connects to
+         *     the host, port and path given separately, not to this string.
+         * @param host The host to connect to; an IPv6 address is in brackets.
+         * @param port The TCP port to connect to.
+         * @param path The path of the URL, empty or starting with `/`.
+         * @param secure True to connect over TLS. Ignored by a build without TLS.
          */
         explicit WsStreamingDevice(
             const ContextPtr& context,
@@ -101,7 +85,10 @@ class WsStreamingDevice : public Device
             const StringPtr& localId,
             const StringPtr& connectionString,
             const DeviceTypePtr& type,
-            const PropertyObjectPtr& config);
+            const StringPtr& host,
+            Int port,
+            const StringPtr& path,
+            bool secure);
 
     protected:
 

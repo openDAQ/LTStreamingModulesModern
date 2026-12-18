@@ -83,42 +83,28 @@ class WsStreaming : public Streaming
          */
         static StreamingTypePtr createType();
 
-#if DAQMODULES_LT_STREAMING_ENABLE_TLS
-
-        /*!
-         * @brief Creates an openDAQ streaming type object using the `daq.lts://` prefix
-         * with secure TLS channel.
-         *
-         * Only available in a build with the TLS channel enabled.
-         *
-         * @return An openDAQ streaming type object using the `daq.lts://` prefix.
-         */
-        static StreamingTypePtr createSecureType();
-
-#endif
-
         static PropertyObjectPtr createDefaultConfig();
-
-#if DAQMODULES_LT_STREAMING_ENABLE_TLS
-
-        static PropertyObjectPtr createDefaultSecureConfig();
-
-#endif
 
     public:
 
         /*!
          * @brief Constructs a streaming object. The connection starts with connect().
          *
-         * @param connectionString The openDAQ connection string, which must use the `daq.lt://`
-         *     prefix. The remote peer address and TCP port number are parsed from the connection
-         *     string.
+         * @param connectionString The openDAQ connection string of the streaming. The streaming
+         *     connects to the host, port and path given separately, not to this string.
          * @param context The openDAQ context object.
+         * @param host The host to connect to; an IPv6 address is in brackets.
+         * @param port The TCP port to connect to.
+         * @param path The path of the URL, empty or starting with `/`.
+         * @param secure True to connect over TLS. Ignored by a build without TLS.
          */
         explicit WsStreaming(
             const StringPtr& connectionString,
             const ContextPtr& context,
-            const PropertyObjectPtr& config);
+            const StringPtr& host,
+            Int port,
+            const StringPtr& path,
+            bool secure);
 
         /*!
          * @brief Destroys a streaming object and stops the Boost.Asio I/O context's thread.
@@ -191,8 +177,6 @@ class WsStreaming : public Streaming
         void onUnsubscribeSignal(const StringPtr& signalId) override;
 
     private:
-
-        static PropertyObjectPtr populateConfigFromDefault(const PropertyObjectPtr& config, bool secure);
 
         void onConnected(
             const boost::system::error_code& ec,

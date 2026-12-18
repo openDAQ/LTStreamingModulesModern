@@ -981,7 +981,7 @@ SizeT readNewStreamWithoutDomainGap(Reader& reader, const std::future<void>& ack
 StreamingPtr createStreaming(const FakeLtPeer& peer)
 {
     return createWithImplementation<IStreaming, websocket_streaming::WsStreaming>(
-        String("daq.lt://127.0.0.1:" + std::to_string(peer.port()) + "/"), NullContext(), nullptr);
+        String("daq.lt://127.0.0.1:" + std::to_string(peer.port()) + "/"), NullContext(), String("127.0.0.1"), peer.port(), String("/"), false);
 }
 
 // The device's sample clock runs regardless, so a new stream's domain values count from the start plus where the clock stands
@@ -1265,7 +1265,7 @@ TEST_P(DeviceCompatibilityTest, LateDomainLinkReachesClientsOfAForwardingServer)
 
     const std::uint16_t port = GetParam() == CommandTransport::InBand ? 7690 : 7691;
     auto config = PropertyObject();
-    config.addProperty(BoolProperty(websocket_streaming::PROPERTY_ENABLE_WS_STREAMING_PORT_SERVER, True));
+    config.addProperty(BoolProperty(websocket_streaming::PROPERTY_ENABLE_PLAIN_TRANSPORT_SERVER, True));
     config.addProperty(BoolProperty(websocket_streaming::PROPERTY_ENABLE_WS_CONTROL_PORT_SERVER, False));
     config.addProperty(IntProperty(websocket_streaming::PROPERTY_WS_STREAMING_PORT_SERVER, port));
     auto server = createWithImplementation<IServer, websocket_streaming::WsStreamingServer>(
