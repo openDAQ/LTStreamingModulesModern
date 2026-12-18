@@ -226,16 +226,8 @@ jobs:
             "artifacts": [{"name": "opendaq-staging-macos-26-armv8-ninja-appleclang-21-release", "dir": "staging-deps"}]
           },
           {
-            "match-jobs": ["ubuntu-*"],
-            "apt-install": ["libssl-dev"]
-          },
-          {
             "match-jobs": ["manylinux*"],
-            "yum-install": ["openssl-devel"]
-          },
-          {
-            "match-jobs": ["windows-*-x86-*"],
-            "run": "vcpkg install openssl:x86-windows; Add-Content -Path $env:GITHUB_PATH -Value C:\\vcpkg\\installed\\x86-windows\\bin -Encoding utf8"
+            "yum-install": ["perl-IPC-Cmd", "perl-Time-Piece"]
           }
         ]
       cmake-presets: >-
@@ -256,10 +248,6 @@ jobs:
           {
             "match-jobs": ["macos-*-armv8-*"],
             "cache-variables": {"CMAKE_OSX_DEPLOYMENT_TARGET": "11.0"}
-          },
-          {
-            "match-jobs": ["windows-*-x86-*"],
-            "cache-variables": {"OPENSSL_ROOT_DIR": "C:/vcpkg/installed/x86-windows"}
           }
         ]
       cpack-presets: >-
