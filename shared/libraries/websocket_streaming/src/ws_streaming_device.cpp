@@ -66,7 +66,10 @@ WsStreamingDevice::WsStreamingDevice(
         const StringPtr& localId,
         const StringPtr& connectionString,
         const DeviceTypePtr& type,
-        const PropertyObjectPtr& config)
+        const StringPtr& host,
+        Int port,
+        const StringPtr& path,
+        bool secure)
     : Device(context, parent, localId)
     , connectionString(connectionString)
     , deviceType(type)
@@ -75,7 +78,7 @@ WsStreamingDevice::WsStreamingDevice(
         DAQ_THROW_EXCEPTION(ArgumentNullException, "connectionString cannot be null");
     name = "WebsocketClientPseudoDevice";
 
-    streaming = createWithImplementation<IStreaming, WsStreaming>(connectionString, context, config);
+    streaming = createWithImplementation<IStreaming, WsStreaming>(connectionString, context, host, port, path, secure);
     streaming.setActive(true);
 
     auto& wsStreaming = *reinterpret_cast<WsStreaming *>(streaming.getObject());

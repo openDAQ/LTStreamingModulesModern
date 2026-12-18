@@ -35,9 +35,15 @@ public:
     DevicePtr onCreateDevice(const StringPtr& connectionString,
                              const ComponentPtr& parent,
                              const PropertyObjectPtr& config) override;
+#ifndef DAQMODULES_LT_STREAMING_SDK_3_40
+    DevicePtr onCreateDevice2(const ComponentPtr& parent, const ConnectionParamsPtr& params) override;
+#endif
     DAQ_WS_STREAM_CL_MODULE_API bool acceptsConnectionParameters(const StringPtr& connectionString, const PropertyObjectPtr& config);
     DAQ_WS_STREAM_CL_MODULE_API bool acceptsStreamingConnectionParameters(const StringPtr& connectionString, const PropertyObjectPtr& config);
     StreamingPtr onCreateStreaming(const StringPtr& connectionString, const PropertyObjectPtr& config) override;
+#ifndef DAQMODULES_LT_STREAMING_SDK_3_40
+    StreamingPtr onCreateStreaming2(const ConnectionParamsPtr& params) override;
+#endif
     Bool onCompleteServerCapability(const ServerCapabilityPtr& source, const ServerCapabilityConfigPtr& target) override;
 
 private:
@@ -54,9 +60,15 @@ private:
     DAQ_WS_STREAM_CL_MODULE_API static StringPtr createUrlConnectionString(const StringPtr& host,
                                                                            const IntegerPtr& port,
                                                                            const StringPtr& path);
+#ifdef DAQMODULES_LT_STREAMING_SDK_3_40
     DAQ_WS_STREAM_CL_MODULE_API static StringPtr formConnectionString(const StringPtr& connectionString,
                                                                       const PropertyObjectPtr& config,
                                                                       ConnectionParameters* outParams = nullptr);
+#else
+    DAQ_WS_STREAM_CL_MODULE_API static StringPtr formConnectionString(const StringPtr& connectionString,
+                                                                      Int port,
+                                                                      ConnectionParameters* outParams = nullptr);
+#endif
     DAQ_WS_STREAM_CL_MODULE_API static StringPtr formNewStyleConnectionString(const StringPtr& connectionString);
 #ifdef DAQMODULES_LT_STREAMING_SDK_3_40
     DAQ_WS_STREAM_CL_MODULE_API static DeviceInfoPtr populateDiscoveredDevice(const discovery::MdnsDiscoveredDevice& discoveredDevice);

@@ -981,7 +981,7 @@ SizeT readNewStreamWithoutDomainGap(Reader& reader, const std::future<void>& ack
 StreamingPtr createStreaming(const FakeLtPeer& peer)
 {
     return createWithImplementation<IStreaming, websocket_streaming::WsStreaming>(
-        String("daq.lt://127.0.0.1:" + std::to_string(peer.port()) + "/"), NullContext(), nullptr);
+        String("daq.lt://127.0.0.1:" + std::to_string(peer.port()) + "/"), NullContext(), String("127.0.0.1"), peer.port(), String("/"), false);
 }
 
 // The device's sample clock runs regardless, so a new stream's domain values count from the start plus where the clock stands

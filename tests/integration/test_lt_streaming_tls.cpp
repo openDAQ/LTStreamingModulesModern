@@ -197,13 +197,13 @@ protected:
         return InstanceCustom(context, "client");
     }
 
-    // Selects the TLS channel on the daq.lt:// device type. The port is set as well: an option set on the type config
-    // does not move the port, and the port the config carries is the one the connection uses.
-    PropertyObjectPtr tlsDeviceConfig(const InstancePtr& instance, int port)
+    // Selects the TLS channel of the device at daq.lt://127.0.0.1:<port>/. The port is set as well: a selected option
+    // connects at its own default port otherwise.
+    AddDeviceConfigPtr tlsDeviceConfig(const InstancePtr& instance, int port)
     {
-        auto cfg = instance.getAvailableDeviceTypes().get(DEVICE_TYPE_ID).createDefaultConfig();
-        cfg.setPropertyValue(TransportOptionConfigProperty, CONST_LT_TRANSPORT_WSS);
-        cfg.setPropertyValue(PortConfigProperty, port);
+        auto cfg = instance.createAddDeviceConfig(DeviceInfo("daq.lt://127.0.0.1:" + std::to_string(port) + "/"));
+        cfg.getTransportConfig().setTransportOption(CONST_LT_TRANSPORT_WSS);
+        cfg.getTransportConfig().setPort(port);
         return cfg;
     }
 
@@ -388,7 +388,8 @@ TEST_F(LtStreamingTlsTest, ConnectionInfoListsConnectedOption)
     checkConnectionInfo(secureDevice, CONST_LT_TRANSPORT_WSS, 7663);
 }
 
-// Called directly, the client module connects at the Port of its config: nothing listens at the port of the string
+// A Port changed in the config wins over the port of the transport option, where nothing listens.
+// The streaming keeps the connection string it is created with.
 TEST_F(LtStreamingTlsTest, ClientModuleConnectsAtConfigPort)
 {
     auto server = createServerInstanceWithDevice();
@@ -398,12 +399,40 @@ TEST_F(LtStreamingTlsTest, ClientModuleConnectsAtConfigPort)
     const auto module = clientModule(client);
     ASSERT_TRUE(module.assigned());
 
-    auto config = module.getAvailableStreamingTypes().get(CONST_LT_STREAMING_ID).createDefaultConfig();
-    config.setPropertyValue(PortConfigProperty, 7661);
+    const auto streamingType = module.getAvailableStreamingTypes().get(CONST_LT_STREAMING_ID);
+    auto config = streamingType.createDefaultConfig();
+    config.setPropertyValue(PROPERTY_WS_STREAMING_PORT_CLIENT, 7661);
+    const auto params = ConnectionParamsBuilder()
+                            .setComponentType(streamingType)
+                            .setConnectionString("daq.lt://127.0.0.1:1/")
+                            .setConfig(config)
+                            .setTransportOption(TransportOptionBuilder(CONST_LT_TRANSPORT_WS).setPort(1).build())
+                            .build();
 
     StreamingPtr streaming;
-    ASSERT_NO_THROW(streaming = module.createStreaming("daq.lt://127.0.0.1:1/", config));
-    ASSERT_EQ(streaming.getConnectionString(), "daq.lt://127.0.0.1:7661/");
+    ASSERT_NO_THROW(streaming = module.createStreaming2(params));
+    ASSERT_EQ(streaming.getConnectionString(), "daq.lt://127.0.0.1:1/");
+}
+
+// A Port changed in the type config wins over the port of the string, where nothing listens. The device keeps the
+// connection string it is added with, and its connection info names the port it is connected to.
+TEST_F(LtStreamingTlsTest, DeviceConnectsAtConfigPortAndKeepsConnectionString)
+{
+    auto server = createServerInstanceWithDevice();
+    server.addServer(SERVER_TYPE_ID, insecureServerConfig(server, 7664));
+
+    auto client = createClientInstance();
+    const std::string connectionString = "daq.lt://127.0.0.1:1/";
+    auto config = client.createAddDeviceConfig(DeviceInfo(connectionString));
+    config.getTypeConfig().setPropertyValue(PROPERTY_WS_STREAMING_PORT_CLIENT, 7664);
+
+    DevicePtr device;
+    ASSERT_NO_THROW(device = client.addDevice(connectionString, config));
+    ASSERT_EQ(device.getInfo().getConnectionString(), connectionString);
+
+    const auto connectionInfo = device.getInfo().getConfigurationConnectionInfo();
+    ASSERT_EQ(connectionInfo.getConnectionString(), "daq.lt://127.0.0.1:7664/");
+    ASSERT_EQ(connectionInfo.getPort(), 7664);
 }
 
 TEST_F(LtStreamingTlsTest, ClientWithoutCertificateRejectedByMtlsServer)
