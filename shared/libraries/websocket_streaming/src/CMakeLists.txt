@@ -17,6 +17,7 @@ set(SRC_PublicHeaders
     common.h
     constants.h
     descriptor_to_metadata.h
+    lt_transport_options.h
     metadata_to_descriptor.h
     remote_signal_handler.h
     ws_streaming_device.h
@@ -57,6 +58,10 @@ target_link_libraries(${LIB_NAME}
 
 if (${REPO_OPTION_PREFIX}_ENABLE_TLS)
     target_compile_definitions(${LIB_NAME} PUBLIC ${REPO_OPTION_PREFIX}_ENABLE_TLS)
+endif()
+
+if (${REPO_OPTION_PREFIX}_SDK_3_40)
+    target_compile_definitions(${LIB_NAME} PUBLIC ${REPO_OPTION_PREFIX}_SDK_3_40)
 endif()
 
 if (MSVC)

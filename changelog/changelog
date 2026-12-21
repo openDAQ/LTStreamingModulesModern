@@ -1,5 +1,10 @@
 ## Features
 
+- [#40](https://github.com/openDAQ/LTStreamingModulesModern/pull/40) Select the TLS channel through the `wss` transport option of the one LT protocol instead of the separate `OpenDAQLTStreamingSecure` protocol. Remove the server verification and mutual TLS settings, and rename the server's transport settings as in the native server.
+- [#41](https://github.com/openDAQ/LTStreamingModulesModern/pull/41) Announce each LT channel as its own mDNS service, `_opendaq-lt-ws` and `_opendaq-lt-wss`, and discover them as the `ws` and `wss` transport options of one device; the ws channel is still announced as the legacy `_streaming-lt`, and the client still discovers the legacy `_streaming-lt` and `_streaming-ws`. A later release stops announcing `_streaming-lt`.
+- [#46](https://github.com/openDAQ/LTStreamingModulesModern/pull/46) Build against openDAQ 3.40 as well, detecting the SDK version at configure time. On 3.40 there are no transport options and no TLS channel: the server announces only `_streaming-lt`, and the client discovers `_streaming-lt` and `_streaming-ws`.
+- [#51](https://github.com/openDAQ/LTStreamingModulesModern/pull/51) Connect the LT client over the transport option and at the port that the core passes to `onCreateDevice2` and `onCreateStreaming2`, and keep the connection string a device is added with; its connection info names the port it is connected to. The legacy `createDevice` and `createStreaming` without a transport option throw `NotImplementedException`, and the client's `Port` config property is deprecated.
+
 ## Bug fixes
 
 - [#44](https://github.com/openDAQ/LTStreamingModulesModern/pull/44) Publish the hidden status signals that a value signal names in `relatedSignals`, and read them through its subscription, fixing the missing statuses of the T100 and the digiBOX.

@@ -21,6 +21,9 @@
 #include <opendaq/opendaq.h>
 
 #include <websocket_streaming/common.h>
+#ifndef DAQMODULES_LT_STREAMING_SDK_3_40
+#include <websocket_streaming/lt_transport_options.h>
+#endif
 #include <websocket_streaming/ws_streaming.h>
 #include <websocket_streaming/ws_streaming_device.h>
 #include <websocket_streaming/ws_streaming_signal.h>
@@ -37,6 +40,9 @@ DeviceTypePtr WsStreamingDevice::createOldType()
         .setDescription("Exposes signals from devices streamed using the WebSocket Streaming Protocol")
         .setDefaultConfig(createDefaultConfig())
         .setConnectionStringPrefix("daq.ws")
+#ifndef DAQMODULES_LT_STREAMING_SDK_3_40
+        .setAvailableTransportOptions(DefaultLtTransportOptions())
+#endif
         .build();
 }
 
@@ -48,23 +54,11 @@ DeviceTypePtr WsStreamingDevice::createNewType()
         .setDescription("Exposes signals from devices streamed using the WebSocket Streaming Protocol")
         .setDefaultConfig(createDefaultConfig())
         .setConnectionStringPrefix("daq.lt")
-        .build();
-}
-
-#if DAQMODULES_LT_STREAMING_ENABLE_TLS
-
-DeviceTypePtr WsStreamingDevice::createNewSecureType()
-{
-    return DeviceTypeBuilder()
-    .setId("OpenDAQLTStreamingSecure")
-        .setName("Secure streaming LT enabled pseudo-device")
-        .setDescription("Exposes signals from devices streamed using the WebSocket Streaming Protocol and TLS encryption")
-        .setDefaultConfig(createDefaultSecureConfig())
-        .setConnectionStringPrefix("daq.lts")
-        .build();
-}
-
+#ifndef DAQMODULES_LT_STREAMING_SDK_3_40
+        .setAvailableTransportOptions(DefaultLtTransportOptions())
 #endif
+        .build();
+}
 
 WsStreamingDevice::WsStreamingDevice(
         const ContextPtr& context,
@@ -72,7 +66,10 @@ WsStreamingDevice::WsStreamingDevice(
         const StringPtr& localId,
         const StringPtr& connectionString,
         const DeviceTypePtr& type,
-        const PropertyObjectPtr& config)
+        const StringPtr& host,
+        Int port,
+        const StringPtr& path,
+        bool secure)
     : Device(context, parent, localId)
     , connectionString(connectionString)
     , deviceType(type)
@@ -81,7 +78,7 @@ WsStreamingDevice::WsStreamingDevice(
         DAQ_THROW_EXCEPTION(ArgumentNullException, "connectionString cannot be null");
     name = "WebsocketClientPseudoDevice";
 
-    streaming = createWithImplementation<IStreaming, WsStreaming>(connectionString, context, config);
+    streaming = createWithImplementation<IStreaming, WsStreaming>(connectionString, context, host, port, path, secure);
     streaming.setActive(true);
 
     auto& wsStreaming = *reinterpret_cast<WsStreaming *>(streaming.getObject());
@@ -96,15 +93,6 @@ PropertyObjectPtr WsStreamingDevice::createDefaultConfig()
 {
     return WsStreaming::createDefaultConfig();
 }
-
-#if DAQMODULES_LT_STREAMING_ENABLE_TLS
-
-PropertyObjectPtr WsStreamingDevice::createDefaultSecureConfig()
-{
-    return WsStreaming::createDefaultSecureConfig();
-}
-
-#endif
 
 void WsStreamingDevice::removed()
 {

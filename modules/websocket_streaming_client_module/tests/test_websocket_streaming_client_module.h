@@ -5,6 +5,9 @@
 #include <websocket_streaming_client_module/version.h>
 #include <websocket_streaming_client_module/websocket_streaming_client_module_impl.h>
 #include <websocket_streaming/constants.h>
+#ifndef DAQMODULES_LT_STREAMING_SDK_3_40
+#include <websocket_streaming/lt_transport_options.h>
+#endif
 #include <websocket_streaming/ws_streaming.h>
 
 #include <opendaq/module_ptr.h>
@@ -29,26 +32,49 @@ class WebsocketStreamingClientModuleTest : public testing::Test
 protected:
     using ConnectionParameters = WebsocketStreamingClientModule::ConnectionParameters;
 
+#ifdef DAQMODULES_LT_STREAMING_SDK_3_40
     static StringPtr formConnectionString(const StringPtr& connectionString,
                                           const PropertyObjectPtr& config,
                                           ConnectionParameters* outParams = nullptr)
     {
         return WebsocketStreamingClientModule::formConnectionString(connectionString, config, outParams);
     }
+#else
+    static StringPtr formConnectionString(const StringPtr& connectionString, Int port, ConnectionParameters* outParams = nullptr)
+    {
+        return WebsocketStreamingClientModule::formConnectionString(connectionString, port, outParams);
+    }
+
+    // The parameters of a streaming connection over the option at the port
+    static ConnectionParamsPtr streamingParams(const ModulePtr& module,
+                                               const StringPtr& connectionString,
+                                               const TransportOptionPtr& option,
+                                               const PropertyObjectPtr& config = nullptr,
+                                               bool portExplicit = false)
+    {
+        return ConnectionParamsBuilder()
+            .setComponentType(module.getAvailableStreamingTypes().get(CONST_LT_STREAMING_ID))
+            .setConnectionString(connectionString)
+            .setConfig(config)
+            .setTransportOption(option)
+            .setPortExplicit(portExplicit)
+            .build();
+    }
+#endif
+
+    // For the parsing checks that hold on both SDK versions
+    static StringPtr parseConnectionString(const StringPtr& connectionString, ConnectionParameters* outParams = nullptr)
+    {
+#ifdef DAQMODULES_LT_STREAMING_SDK_3_40
+        return WebsocketStreamingClientModule::formConnectionString(connectionString, nullptr, outParams);
+#else
+        return WebsocketStreamingClientModule::formConnectionString(connectionString, DEFAULT_WS_STREAMING_PORT, outParams);
+#endif
+    }
 
     static StringPtr createUrlConnectionString(const StringPtr& host, const IntegerPtr& port, const StringPtr& path)
     {
-        return WebsocketStreamingClientModule::createUrlConnectionString(false, host, port, path);
-    }
-
-    static StringPtr createUrlConnectionString(bool secureType, const StringPtr& host, const IntegerPtr& port, const StringPtr& path)
-    {
-        return WebsocketStreamingClientModule::createUrlConnectionString(secureType, host, port, path);
-    }
-
-    static bool isSecureConnection(const std::string& connectionString)
-    {
-        return WebsocketStreamingClientModule::isSecureConnection(connectionString);
+        return WebsocketStreamingClientModule::createUrlConnectionString(host, port, path);
     }
 
     static bool acceptsConnectionParameters(const ModulePtr& module, const StringPtr& connectionString, const PropertyObjectPtr& config)
@@ -61,9 +87,37 @@ protected:
         return reinterpret_cast<WebsocketStreamingClientModule*>(module.getObject())->acceptsStreamingConnectionParameters(connectionString, config);
     }
 
+    using DiscoveredServices = std::vector<discovery::MdnsDiscoveredDevice>;
+
     static DeviceInfoPtr populateDiscoveredDevice(const discovery::MdnsDiscoveredDevice& discoveredDevice)
     {
+#ifdef DAQMODULES_LT_STREAMING_SDK_3_40
         return WebsocketStreamingClientModule::populateDiscoveredDevice(discoveredDevice);
+#else
+        return populateDiscoveredDevice(DiscoveredServices{discoveredDevice});
+#endif
+    }
+
+#ifndef DAQMODULES_LT_STREAMING_SDK_3_40
+    // The services are of one device
+    static DeviceInfoPtr populateDiscoveredDevice(const DiscoveredServices& services)
+    {
+        const auto groups = discovery::DiscoveryClient::groupMdnsServices(services);
+        EXPECT_LE(groups.size(), 1u);
+        return WebsocketStreamingClientModule::populateDiscoveredDevice(groups.empty() ? discovery::MdnsDiscoveredServiceGroup{} : groups[0]);
+    }
+#endif
+
+    static bool isSupportedServiceName(const std::string& serviceName)
+    {
+        return WebsocketStreamingClientModule::isSupportedServiceName(serviceName);
+    }
+
+    static discovery::MdnsDiscoveredDevice makeDeviceService(const std::string& serviceName,
+                                                             uint32_t servicePort,
+                                                             const std::string& serialNumber = "Serial")
+    {
+        return makeDiscoveredDevice(serviceName, servicePort, {"192.168.1.10"}, {}, {{"manufacturer", "Man"}, {"serialNumber", serialNumber}});
     }
 
     static Bool completeServerCapability(const ModulePtr& module,
@@ -96,7 +150,8 @@ protected:
     }
 
     static ServerCapabilityConfigPtr makeSourceCapability(const std::string& address = "192.168.1.10",
-                                                          const std::string& prefix = "daq.opcua")
+                                                          const std::string& prefix = "daq.opcua",
+                                                          int port = 4840)
     {
         auto source = ServerCapability("OpenDAQOPCUA", "OpenDAQOPCUA", ProtocolType::Configuration);
         source.setConnectionType("TCP/IP");
@@ -106,7 +161,7 @@ protected:
                                   .setAddress(String(address))
                                   .setReachabilityStatus(AddressReachabilityStatus::Reachable)
                                   .setType("IPv4")
-                                  .setConnectionString(String(prefix + "://" + address + ":4840"))
+                                  .setConnectionString(String(prefix + "://" + address + ":" + std::to_string(port)))
                                   .build());
         return source;
     }
