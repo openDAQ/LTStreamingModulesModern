@@ -2,6 +2,8 @@
 
 #include <atomic>
 #include <condition_variable>
+#include <cstdint>
+#include <cstring>
 #include <cstdlib>
 #include <functional>
 #include <future>
@@ -224,6 +226,18 @@ namespace
                                          [this](wss::remote_signal_ptr signal)
                                          {
                                              remoteSignals[signal->id()] = signal;
+                                             signal->on_data_received.connect(
+                                                 [this, id = signal->id()](std::int64_t domainValue, std::size_t,
+                                                                           const void* data, std::size_t size)
+                                                 {
+                                                     std::int32_t value = 0;
+                                                     if (size != sizeof(value))
+                                                         return;
+                                                     std::memcpy(&value, data, sizeof(value));
+                                                     std::scoped_lock lock(this->mutex);
+                                                     int32Values[id].emplace_back(domainValue, value);
+                                                     changed.notify_all();
+                                                 });
                                              signal->on_subscribed.connect(
                                                  [this, id = signal->id()]
                                                  {
@@ -293,6 +307,14 @@ namespace
             return it != withdrawals.end() ? it->second : 0;
         }
 
+        // The int32 samples received on a signal, each with its domain value, once there are at least the given number
+        std::vector<std::pair<std::int64_t, std::int32_t>> waitInt32Values(const std::string& id, std::size_t count)
+        {
+            std::unique_lock lock(mutex);
+            changed.wait_for(lock, 5s, [&] { return int32Values[id].size() >= count; });
+            return int32Values[id];
+        }
+
         // Subscribes to an announced signal; true once the server confirms, which it does after its own handling
         bool subscribe(const std::string& id)
         {
@@ -318,6 +340,7 @@ namespace
         std::map<std::string, std::size_t> announcements;
         std::map<std::string, std::size_t> withdrawals;
         std::set<std::string> subscribed;
+        std::map<std::string, std::vector<std::pair<std::int64_t, std::int32_t>>> int32Values;
         // used on the client thread only
         std::map<std::string, wss::remote_signal_ptr> remoteSignals;
         std::thread thread;
@@ -1113,6 +1136,49 @@ TEST_F(WsStreamingServerTreeTest, SignalAddedWhileTheServerStartsIsAnnounced)
     AvailableSignalsClient client{"ws://127.0.0.1:7679/"};
     ASSERT_FALSE(addedId.empty()) << "the first read of the tree did not reach the signal that adds another one";
     ASSERT_TRUE(client.waitAvailable(addedId));
+
+    server.stop();
+}
+
+// A constant-rule signal is sent as the specification lays out its data: each changed value once, with the value index
+// from which it holds. The client places each value at the domain value of its sample.
+TEST_F(WsStreamingServerTreeTest, ConstantRuleSignalSendsEachChangedValueWithItsIndex)
+{
+    const auto timeDescriptor = DataDescriptorBuilder()
+        .setSampleType(SampleType::Int64)
+        .setRule(LinearDataRule(10, 0))
+        .setTickResolution(Ratio(1, 1000))
+        .build();
+    const auto valueDescriptor = DataDescriptorBuilder().setSampleType(SampleType::Float64).build();
+    const auto statusDescriptor = DataDescriptorBuilder().setSampleType(SampleType::Int32).setRule(ConstantDataRule()).build();
+
+    const auto time = deviceImpl.addSignal("time", timeDescriptor);
+    const auto value = deviceImpl.addSignal("value", valueDescriptor);
+    const auto status = deviceImpl.addSignal("status", statusDescriptor);
+    value.setDomainSignal(time);
+    status.setDomainSignal(time);
+
+    auto server = createWithImplementation<IServer, WsStreamingServer>(device, CreateWsOnlyConfig(module, 7683), context);
+    AvailableSignalsClient client{"ws://127.0.0.1:7683/"};
+    const auto valueId = value.getGlobalId().toStdString();
+    const auto statusId = status.getGlobalId().toStdString();
+    ASSERT_TRUE(client.waitAvailable(valueId));
+    ASSERT_TRUE(client.waitAvailable(statusId));
+    ASSERT_TRUE(client.subscribe(valueId));
+    ASSERT_TRUE(client.subscribe(statusId));
+
+    // samples 1000 .. 1090: 7, and 3 from sample 5 (1050) on
+    auto domain = DataPacket(timeDescriptor, 10, 1000);
+    value.sendPacket(DataPacketWithDomain(domain, valueDescriptor, 10));
+    status.sendPacket(ConstantDataPacketWithDomain<std::int32_t>(domain, statusDescriptor, 10, 7, {{5, 3}}));
+
+    // samples 1100 .. 1190: still 3, which is not sent again, and 9 from sample 7 (1170) on
+    domain = DataPacket(timeDescriptor, 10, 1100);
+    value.sendPacket(DataPacketWithDomain(domain, valueDescriptor, 10));
+    status.sendPacket(ConstantDataPacketWithDomain<std::int32_t>(domain, statusDescriptor, 10, 3, {{7, 9}}));
+
+    const std::vector<std::pair<std::int64_t, std::int32_t>> expected{{1000, 7}, {1050, 3}, {1170, 9}};
+    EXPECT_EQ(client.waitInt32Values(statusId, expected.size()), expected);
 
     server.stop();
 }

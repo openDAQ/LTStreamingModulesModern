@@ -51,6 +51,7 @@ class WsStreamingListener
     private:
 
         void onDataPacketReceived(DataPacketPtr packet);
+        void publishConstantValues(const DataPacketPtr& packet, const DataDescriptorPtr& descriptor, std::int64_t offset);
         void onEventPacketReceived(EventPacketPtr packet);
 
     private:
