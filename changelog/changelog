@@ -4,6 +4,7 @@
 - [#41](https://github.com/openDAQ/LTStreamingModulesModern/pull/41) Announce each LT channel as its own mDNS service, `_opendaq-lt-ws` and `_opendaq-lt-wss`, and discover them as the `ws` and `wss` transport options of one device; the ws channel is still announced as the legacy `_streaming-lt`, and the client still discovers the legacy `_streaming-lt` and `_streaming-ws`. A later release stops announcing `_streaming-lt`.
 - [#46](https://github.com/openDAQ/LTStreamingModulesModern/pull/46) Build against openDAQ 3.40 as well, detecting the SDK version at configure time. On 3.40 there are no transport options and no TLS channel: the server announces only `_streaming-lt`, and the client discovers `_streaming-lt` and `_streaming-ws`.
 - [#51](https://github.com/openDAQ/LTStreamingModulesModern/pull/51) Connect the LT client over the transport option and at the port that the core passes to `onCreateDevice2` and `onCreateStreaming2`, and keep the connection string a device is added with; its connection info names the port it is connected to. The legacy `createDevice` and `createStreaming` without a transport option throw `NotImplementedException`, and the client's `Port` config property is deprecated.
+- [#45](https://github.com/openDAQ/LTStreamingModulesModern/pull/45) With the TLS channel on, build OpenSSL 3.5.10 from source at configure time and link it statically into the LT modules, so no OpenSSL needs to be installed; an installed OpenSSL >= 1.1.1 is used only with `OPENDAQ_LINK_3RD_PARTY_LIBS_STATICALY` and `OPENDAQ_ALWAYS_FETCH_OPENSSL` off. A super-build that pins opendaq-cmake-utils older than v1.2.0 still needs an installed OpenSSL.
 
 ## Bug fixes
 
@@ -31,6 +32,7 @@
 
 ## Misc
 
+- [#45](https://github.com/openDAQ/LTStreamingModulesModern/pull/45) Bump opendaq-cmake-utils to v1.2.0, which builds OpenSSL from source.
 - [#44](https://github.com/openDAQ/LTStreamingModulesModern/pull/44) Bump ws-streaming to v3.2.4, which parses a packet that a device cuts across two WebSocket messages instead of dropping it, masks the WebSocket frames that the client sends, sends a WebSocket ping every 20 s so that a proxy in front of a device does not close an idle stream, and reads bit field signals and constant-rule signals in the layout of the LT streaming specification.
 - [#44](https://github.com/openDAQ/LTStreamingModulesModern/pull/44) Bump ws-streaming to v3.2.2+, which no longer terminates the process on an HTTP body that is not UTF-8, a command interface request whose params are not an object, or JSON or MessagePack input nested deeper than 64 levels.
 - [#36](https://github.com/openDAQ/LTStreamingModulesModern/pull/36) Bump ws-streaming to v3.2.1, which sends each HTTP command-interface request once and one at a time with a bounded connect, and keeps announcing signals past a client whose write fails.
