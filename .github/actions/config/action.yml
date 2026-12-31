@@ -181,7 +181,7 @@ runs:
           [
             {
               "match-jobs": ["manylinux*"],
-              "yum-install": ["perl-IPC-Cmd", "perl-Time-Piece"]
+              "yum-install": ["perl-IPC-Cmd", "perl-Time-Piece", "mono-core"]
             },
             {
               "match-jobs": ["ubuntu-*-x86-*"],
