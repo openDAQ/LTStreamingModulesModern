@@ -180,6 +180,10 @@ runs:
         packages: >
           [
             {
+              "match-jobs": ["ubuntu-*"],
+              "apt-install": ["make"]
+            },
+            {
               "match-jobs": ["manylinux*"],
               "yum-install": ["perl-IPC-Cmd", "perl-Time-Piece", "mono-core"]
             },
