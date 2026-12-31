@@ -175,22 +175,14 @@ runs:
       with:
         repository: openDAQ/LTStreamingModulesModern
         ref: ${{ inputs.ref }}
-        include-jobs: >
-          [
-            "windows-2022-x86-msvs-v143-release",
-            "windows-2022-x86_64-msvs-v143-debug",
-            "ubuntu-20.04-x86-ninja-gcc-7-release",
-            "ubuntu-20.04-x86_64-ninja-clang-9-release",
-            "ubuntu-24.04-x86_64-ninja-gcc-14-debug",
-            "ubuntu-24.04-x86_64-ninja-gcc-14-release",
-            "ubuntu-24.04-x86_64-ninja-clang-18-release",
-            "macos-26-x86_64-ninja-appleclang-17-release",
-            "macos-26-x86_64-ninja-appleclang-17-debug",
-            "macos-26-armv8-ninja-appleclang-21-release"
-          ]
+        role: ci
         exclude-jobs: ${{ inputs.exclude-jobs }}
         packages: >
           [
+            {
+              "match-jobs": ["manylinux*"],
+              "yum-install": ["perl-IPC-Cmd", "perl-Time-Piece"]
+            },
             {
               "match-jobs": ["ubuntu-*-x86-*"],
               "apt-install": ["lld", "libx11-dev:i386", "libxi-dev:i386", "libxcursor-dev:i386", "libxrandr-dev:i386", "libgl-dev:i386", "libudev-dev:i386", "libfreetype6-dev:i386"]
